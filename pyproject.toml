@@ -15,5 +15,6 @@ dependencies = [
     "pandas>=3.1.2",
     "scikit-learn>=1.9.1",
     "scipy>=1.17.1",
+    "torch>=2.16.0",
     "xgboost>=3.2.0",
 ]
