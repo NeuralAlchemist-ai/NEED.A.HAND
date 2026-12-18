@@ -1,0 +1,13 @@
+experiment_name: emg-gesture-recognition-baseline
+tracking_uri: sqlite:///mlflow.db
+data_config: data.yaml
+
+model:
+  name: catboost
+  params:
+    iterations: 300
+    depth: 6
+    learning_rate: 0.1
+    loss_function: MultiClass
+    random_seed: 42
+    verbose: 0
