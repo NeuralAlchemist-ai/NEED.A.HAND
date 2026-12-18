@@ -23,6 +23,7 @@ if str(ML_DIR) not in sys.path:
 from baseline.models import get_model
 from baseline.tracking import (
     evaluate_split,
+    evaluate_with_prior_adjustment,
     flatten_dict,
     log_evaluation_artifacts,
     log_trained_model,
@@ -253,6 +254,17 @@ def run_tuning(
             ),
         }
 
+        if val_probs is not None and test_probs is not None:
+            _, adj_metrics = evaluate_with_prior_adjustment(
+                y_val,
+                val_probs,
+                y_test,
+                test_probs,
+                f"{model_name}_tuned",
+                num_classes=num_classes,
+            )
+            final_metrics.update(adj_metrics)
+
         mlflow.log_params(
             {
                 "model_name": model_name,
@@ -262,6 +274,10 @@ def run_tuning(
                 "tuning.seed": seed,
                 **flatten_dict(best_params, prefix="best_model"),
                 **flatten_dict(data_cfg, prefix="data"),
+                "data.n_train": int(len(X_train)),
+                "data.n_val": int(len(X_val)),
+                "data.n_test": int(len(X_test)),
+                "data.n_features": int(X_train.shape[1]),
             }
         )
         mlflow.log_metrics(final_metrics)
@@ -283,11 +299,23 @@ def run_tuning(
         mlflow.log_artifact(str(resolved_tune_cfg), artifact_path="configs")
         mlflow.log_artifact(str(best_cfg_path), artifact_path="configs")
         mlflow.log_artifact(str(resolved_data_cfg), artifact_path="configs")
+        metadata_path = processed_dir / "metadata.json"
+        if metadata_path.exists():
+            mlflow.log_artifact(str(metadata_path), artifact_path="data")
 
         log_evaluation_artifacts("val", y_val, val_preds, f"{model_name}_tuned", num_classes)
         log_evaluation_artifacts("test", y_test, test_preds, f"{model_name}_tuned", num_classes)
         log_trained_model(best_model, X_train[:5], train_preds[:5])
 
+    adj_msg = (
+        f" | Bayes(alpha={final_metrics['bayes_alpha']:.2f}): "
+        f"val_acc={final_metrics['val_adj_accuracy']:.4f}, "
+        f"val_f1_macro={final_metrics['val_adj_f1_macro']:.4f}, "
+        f"test_acc={final_metrics['test_adj_accuracy']:.4f}, "
+        f"test_f1_macro={final_metrics['test_adj_f1_macro']:.4f}"
+        if "bayes_alpha" in final_metrics
+        else ""
+    )
     print(
         f"[{model_name} TPE] best_trial={study.best_trial.number}/{n_trials - 1}, "
         f"val_acc={final_metrics['val_accuracy']:.4f}, "
@@ -296,6 +324,7 @@ def run_tuning(
         f"test_f1_macro={final_metrics['test_f1_macro']:.4f}, "
         f"study_time={study_duration:.1f}s "
         f"(saved: {best_cfg_path.name}, MLflow: {tracking_uri})"
+        f"{adj_msg}"
     )
     return final_metrics
 

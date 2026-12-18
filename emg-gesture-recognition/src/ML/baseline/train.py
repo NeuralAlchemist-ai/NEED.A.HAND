@@ -11,14 +11,16 @@ import mlflow
 import numpy as np
 import yaml
 
-SRC_DIR = Path(__file__).resolve().parents[1]
-PROJECT_DIR = SRC_DIR.parent
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
+ML_DIR = Path(__file__).resolve().parents[1]
+SRC_DIR = Path(__file__).resolve().parents[2]
+PROJECT_DIR = Path(__file__).resolve().parents[3]
+if str(ML_DIR) not in sys.path:
+    sys.path.insert(0, str(ML_DIR))
 
 from baseline.models import get_model
 from baseline.tracking import (
     evaluate_split,
+    evaluate_with_prior_adjustment,
     flatten_dict,
     log_evaluation_artifacts,
     log_trained_model,
@@ -26,12 +28,12 @@ from baseline.tracking import (
 )
 
 DEFAULT_CONFIGS = [
-    "configs/random_forest.yaml",
-    "configs/xgboost.yaml",
-    "configs/lda.yaml",
-    "configs/svm.yaml",
-    "configs/lightgbm.yaml",
-    "configs/catboost.yaml",
+    "configs/baseline/random_forest.yaml",
+    "configs/baseline/xgboost.yaml",
+    "configs/baseline/lda.yaml",
+    "configs/baseline/svm.yaml",
+    "configs/baseline/lightgbm.yaml",
+    "configs/baseline/catboost.yaml",
 ]
 
 
@@ -155,6 +157,13 @@ def run_training(config_path: str | Path) -> dict:
                 "test", y_test, test_preds, test_probs, num_classes=num_classes
             ),
         }
+
+        if val_probs is not None and test_probs is not None:
+            best_alpha, adj_metrics = evaluate_with_prior_adjustment(
+                y_val, val_probs, y_test, test_probs, model_name, num_classes=num_classes
+            )
+            metrics.update(adj_metrics)
+
         mlflow.log_metrics(metrics)
 
         mlflow.log_artifact(str(resolved_model_cfg), artifact_path="configs")
@@ -167,13 +176,23 @@ def run_training(config_path: str | Path) -> dict:
         log_evaluation_artifacts("test", y_test, test_preds, model_name, num_classes)
         log_trained_model(model, X_train[:5], train_preds[:5])
 
+    adj_msg = (
+        f" | Bayes(alpha={metrics['bayes_alpha']:.2f}): "
+        f"val_acc={metrics['val_adj_accuracy']:.4f}, "
+        f"val_f1_macro={metrics['val_adj_f1_macro']:.4f}, "
+        f"test_acc={metrics['test_adj_accuracy']:.4f}, "
+        f"test_f1_macro={metrics['test_adj_f1_macro']:.4f}"
+        if "bayes_alpha" in metrics
+        else ""
+    )
     print(
         f"[{model_name}] "
         f"val_acc={metrics['val_accuracy']:.4f}, "
         f"val_f1_macro={metrics['val_f1_macro']:.4f}, "
         f"test_acc={metrics['test_accuracy']:.4f}, "
         f"test_f1_macro={metrics['test_f1_macro']:.4f}, "
-        f"fit_time={fit_time_sec:.2f}s "
+        f"fit_time={fit_time_sec:.2f}s"
+        f"{adj_msg}"
     )
     return metrics
 

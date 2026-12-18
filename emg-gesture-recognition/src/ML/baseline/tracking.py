@@ -89,6 +89,72 @@ def evaluate_split(
     return metrics
 
 
+def adjust_class0_probs(probs: np.ndarray, alpha: float) -> np.ndarray:
+    """Apply Bayes prior boost alpha to Class 0 (Rest) and renormalize."""
+    adjusted = np.array(probs, dtype=np.float64, copy=True)
+    adjusted[:, 0] *= float(alpha)
+    row_sums = adjusted.sum(axis=1, keepdims=True)
+    row_sums = np.where(row_sums <= 0.0, 1.0, row_sums)
+    return adjusted / row_sums
+
+
+def tune_rest_prior_alpha(
+    val_probs: np.ndarray,
+    y_val: np.ndarray,
+    num_classes: int = 6,
+    alphas: np.ndarray | None = None,
+) -> float:
+    """Tune Class 0 prior multiplier alpha on validation probabilities by Macro F1."""
+    if alphas is None:
+        alphas = np.unique(np.concatenate([[1.0], np.geomspace(0.5, 40.0, 80)]))
+
+    best_alpha = 1.0
+    best_score = -1.0
+    for alpha in alphas:
+        adj_probs = adjust_class0_probs(val_probs, float(alpha))
+        preds = np.argmax(adj_probs, axis=1)
+        score = float(f1_score(y_val, preds, average="macro", zero_division=0))
+        if score > best_score:
+            best_score = score
+            best_alpha = float(alpha)
+    return best_alpha
+
+
+def evaluate_with_prior_adjustment(
+    y_val: np.ndarray,
+    val_probs: np.ndarray,
+    y_test: np.ndarray,
+    test_probs: np.ndarray,
+    model_name: str,
+    num_classes: int = 6,
+) -> tuple[float, dict]:
+    """Tune Class 0 Bayes prior boost on val, evaluate val/test, and log artifacts."""
+    best_alpha = tune_rest_prior_alpha(val_probs, y_val, num_classes=num_classes)
+
+    adj_val_probs = adjust_class0_probs(val_probs, best_alpha)
+    adj_test_probs = adjust_class0_probs(test_probs, best_alpha)
+    adj_val_preds = np.argmax(adj_val_probs, axis=1)
+    adj_test_preds = np.argmax(adj_test_probs, axis=1)
+
+    adj_metrics = {
+        "bayes_alpha": float(best_alpha),
+        **evaluate_split(
+            "val_adj", y_val, adj_val_preds, adj_val_probs, num_classes=num_classes
+        ),
+        **evaluate_split(
+            "test_adj", y_test, adj_test_preds, adj_test_probs, num_classes=num_classes
+        ),
+    }
+
+    log_evaluation_artifacts(
+        "val_adjusted", y_val, adj_val_preds, f"{model_name} (alpha={best_alpha:.2f})", num_classes
+    )
+    log_evaluation_artifacts(
+        "test_adjusted", y_test, adj_test_preds, f"{model_name} (alpha={best_alpha:.2f})", num_classes
+    )
+    return best_alpha, adj_metrics
+
+
 def _save_confusion_matrix_plot(
     y_true: np.ndarray,
     y_pred: np.ndarray,
