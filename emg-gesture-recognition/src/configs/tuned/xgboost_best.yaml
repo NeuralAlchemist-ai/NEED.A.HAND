@@ -1,0 +1,19 @@
+experiment_name: emg-gesture-recognition-tuned
+tracking_uri: sqlite:///mlflow.db
+data_config: ../data.yaml
+model:
+  name: xgboost
+  params:
+    objective: multi:softprob
+    eval_metric: mlogloss
+    random_state: 42
+    n_jobs: -1
+    n_estimators: 500
+    max_depth: 3
+    learning_rate: 0.15721700464460933
+    subsample: 0.747710272130364
+    colsample_bytree: 0.6199833673299496
+    min_child_weight: 8
+    reg_alpha: 2.6798833525416817e-07
+    reg_lambda: 0.21084849590093194
+    gamma: 1.86895674705895

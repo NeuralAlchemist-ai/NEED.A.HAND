@@ -1,0 +1,13 @@
+experiment_name: emg-gesture-recognition-baseline
+tracking_uri: sqlite:///mlflow.db
+data_config: data.yaml
+
+model:
+  name: svm
+  params:
+    C: 10.0
+    kernel: rbf
+    gamma: scale
+    class_weight: balanced
+    probability: true
+    random_state: 42
