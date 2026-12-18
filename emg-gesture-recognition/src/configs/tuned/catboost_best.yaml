@@ -1,0 +1,16 @@
+experiment_name: emg-gesture-recognition-tuned
+tracking_uri: sqlite:///mlflow.db
+data_config: ../data.yaml
+model:
+  name: catboost
+  params:
+    loss_function: MultiClass
+    random_seed: 42
+    verbose: 0
+    thread_count: -1
+    iterations: 1000
+    depth: 5
+    learning_rate: 0.03012105324380176
+    l2_leaf_reg: 1.8401735214985757
+    random_strength: 2.234090853774938
+    bagging_temperature: 1.6443665652372512
