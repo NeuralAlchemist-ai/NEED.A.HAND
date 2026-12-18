@@ -1,9 +1,18 @@
 dataset:
-  name: ninapro_db2_s1_e1
-  raw_mat_path: data/raw/DB2_s1/S1_E1_A1.mat
-  processed_dir: data/processed/DB2_s1_e1
+  name: ninapro_db2_all_6class
+  raw_dir: data/raw
+  subject_glob: DB2_s*
+  exercises: [E1, E2]
+  processed_dir: data/processed/DB2_all_6class
   fs: 2000
-  num_classes: 18
+  num_classes: 6
+  class_names:
+    "0": Rest
+    "1": Hand Open
+    "2": Power Grasp / Fist
+    "3": Precision Pinch
+    "4": Lateral / Key Grip
+    "5": Index Point
 
 preprocessing:
   channels: [0, 1, 3, 4, 5, 7]
@@ -13,6 +22,29 @@ preprocessing:
   feature_threshold: 0.1
   feature_names: [MAV, RMS, WL, ZC, SSC]
   save_windows: false
+
+class_mapping:
+  E1:
+    0: 0    # Rest
+    5: 1    # Hand Open (Fingers abducted & extended)
+    6: 2    # Power Grasp / Fist
+    7: 5    # Index Point (Pointing index)
+  E2:
+    0: 0    # Rest
+    18: 2   # Power Grasp / Fist (Large diameter grasp)
+    20: 3   # Precision Pinch (Prismatic four fingers)
+    23: 3   # Precision Pinch (Tripod grasp)
+    31: 4   # Lateral / Key Grip (Lateral grasp)
+
+balancing:
+  seed: 42
+  downsample_rest_train: true
+  wrist_rejection:
+    enabled: true
+    exercise: E1
+    source_classes: [13, 14]   # Wrist flexion / extension -> mapped to 0 (Rest) in train
+    target_class: 0
+    fraction: 0.25             # Small portion of wrist windows included as rejection data
 
 split:
   train_repetitions: [0, 1, 2, 3, 4]
