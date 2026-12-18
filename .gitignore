@@ -1,2 +1,7 @@
 *.log
 *.raw
+catboost_info/
+mlartifacts/
+mlflow.db
+data/
+__pycache__/
