@@ -12,9 +12,7 @@ from scipy.io import loadmat
 # 1. DEFAULT PATHS & CONFIGURATION
 # ============================================================
 
-SRC_DIR = Path(__file__).resolve().parent
-PROJECT_DIR = SRC_DIR.parent
-DEFAULT_CONFIG_PATH = SRC_DIR / "configs" / "data.yaml"
+DEFAULT_CONFIG_PATH = Path("src/configs/data.yaml")
 
 FS = 2000
 CHANNELS = [0, 1, 3, 4, 5, 7]
@@ -29,21 +27,9 @@ FEATURE_THRESHOLD = 0.1
 FEATURE_NAMES = ["MAV", "RMS", "WL", "ZC", "SSC"]
 
 
-def resolve_project_path(path_value: str | Path) -> Path:
-    """Resolve relative paths against the emg-gesture-recognition root."""
-    path = Path(path_value)
-    return path if path.is_absolute() else PROJECT_DIR / path
-
-
 def load_data_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict:
     """Load data and preprocessing configuration from YAML."""
-    resolved = Path(config_path)
-    if not resolved.is_absolute() and not resolved.exists():
-        resolved = SRC_DIR / config_path
-    if not resolved.exists():
-        resolved = PROJECT_DIR / config_path
-
-    with open(resolved, "r", encoding="utf-8") as f:
+    with open(config_path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -249,7 +235,7 @@ def balance_training_rest(
     wrist_train_mask: np.ndarray,
     num_classes: int,
     balancing_cfg: dict,
-) -> tuple[np.ndarray, np.ndarray, dict]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
     """Undersample class 0 (Rest) to match active classes 1..5 and mix wrist rejection."""
     rng = np.random.default_rng(int(balancing_cfg.get("seed", 42)))
     downsample_rest = bool(balancing_cfg.get("downsample_rest_train", True))
@@ -291,7 +277,7 @@ def balance_training_rest(
         "kept_wrist_rejection": int(len(selected_wrist)),
         "active_class_mean_count": float(np.mean(active_counts)),
     }
-    return X_train[selected_indices], y_train[selected_indices], stats
+    return X_train[selected_indices], y_train[selected_indices], selected_indices, stats
 
 
 def print_distribution(
@@ -342,30 +328,31 @@ def save_processed_data(
     """Persist processed splits and metadata for downstream model training."""
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    features_path = output_dir / "features.npz"
-    np.savez_compressed(
-        features_path,
-        X_train=X_train,
-        y_train=y_train,
-        X_val=X_val,
-        y_val=y_val,
-        X_test=X_test,
-        y_test=y_test,
-        channels=np.asarray(cfg["preprocessing"]["channels"], dtype=np.int64),
-        feature_names=np.asarray(cfg["preprocessing"]["feature_names"]),
-    )
+    split_arrays = {
+        "X_train": X_train,
+        "y_train": y_train,
+        "X_val": X_val,
+        "y_val": y_val,
+        "X_test": X_test,
+        "y_test": y_test,
+    }
+    for name, array in split_arrays.items():
+        np.save(output_dir / f"{name}.npy", array, allow_pickle=False)
 
     if windows_splits is not None:
         Xw_train, yw_train, Xw_val, yw_val, Xw_test, yw_test = windows_splits
-        np.savez_compressed(
-            output_dir / "windows.npz",
-            X_train=Xw_train,
-            y_train=yw_train,
-            X_val=Xw_val,
-            y_val=yw_val,
-            X_test=Xw_test,
-            y_test=yw_test,
-        )
+        windows_dir = Path(cfg["dataset"].get("windows_dir", "data/windows"))
+        windows_dir.mkdir(parents=True, exist_ok=True)
+        window_arrays = {
+            "X_train": Xw_train,
+            "y_train": yw_train,
+            "X_val": Xw_val,
+            "y_val": yw_val,
+            "X_test": Xw_test,
+            "y_test": yw_test,
+        }
+        for name, array in window_arrays.items():
+            np.save(windows_dir / f"{name}.npy", array, allow_pickle=False)
 
     metadata = {
         "dataset": cfg["dataset"],
@@ -391,11 +378,11 @@ def save_processed_data(
         json.dump(metadata, f, indent=2)
 
     print("\n========== SAVED PROCESSED DATA ==========")
-    print("Features saved to:", features_path)
+    print("Feature splits saved as uncompressed .npy files in:", output_dir)
     if windows_splits is not None:
-        print("Windows saved to:", output_dir / "windows.npz")
+        print("Window splits saved as uncompressed .npy files in:", windows_dir)
     print("Metadata saved to:", metadata_path)
-    return features_path
+    return output_dir
 
 
 def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
@@ -408,8 +395,8 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
     wrist_cfg = balancing_cfg.get("wrist_rejection", {})
     class_mapping_cfg = cfg["class_mapping"]
 
-    raw_dir = resolve_project_path(dataset_cfg["raw_dir"])
-    output_dir = resolve_project_path(dataset_cfg["processed_dir"])
+    raw_dir = Path(dataset_cfg["raw_dir"])
+    output_dir = Path(dataset_cfg["processed_dir"])
     fs = int(dataset_cfg["fs"])
     num_classes = int(dataset_cfg["num_classes"])
     class_names = dataset_cfg.get("class_names")
@@ -493,7 +480,7 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
     X_val, y_val = X_all[val_mask], y_all[val_mask]
     X_test, y_test = X_all[test_mask], y_all[test_mask]
 
-    X_train, y_train, balance_stats = balance_training_rest(
+    X_train, y_train, selected_train_indices, balance_stats = balance_training_rest(
         X_train_raw,
         y_train_raw,
         wrist_train_mask=wrist_train,
@@ -516,8 +503,8 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
         Xw_all = np.concatenate(win_chunks, axis=0)
         # Note: if save_windows is enabled, apply the same train balancing indices
         windows_splits = (
-            Xw_all[train_mask],
-            y_train_raw,
+            Xw_all[train_mask][selected_train_indices],
+            y_train,
             Xw_all[val_mask],
             y_val,
             Xw_all[test_mask],
