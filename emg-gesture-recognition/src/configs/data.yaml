@@ -4,6 +4,7 @@ dataset:
   subject_glob: DB2_s*
   exercises: [E1, E2]
   processed_dir: data/processed/DB2_all_6class
+  windows_dir: data/windows
   fs: 2000
   num_classes: 6
   class_names:
@@ -21,7 +22,7 @@ preprocessing:
   min_label_purity: 1.0
   feature_threshold: 0.1
   feature_names: [MAV, RMS, WL, ZC, SSC]
-  save_windows: false
+  save_windows: true
 
 class_mapping:
   E1:
