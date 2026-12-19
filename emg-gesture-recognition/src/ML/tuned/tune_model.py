@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import sys
 import tempfile
 import time
 from pathlib import Path
@@ -14,14 +13,8 @@ import optuna
 import yaml
 from optuna.samplers import TPESampler
 
-ML_DIR = Path(__file__).resolve().parents[1]
-SRC_DIR = Path(__file__).resolve().parents[2]
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-if str(ML_DIR) not in sys.path:
-    sys.path.insert(0, str(ML_DIR))
-
-from baseline.models import get_model
-from baseline.tracking import (
+from ..baseline.models import get_model
+from ..baseline.tracking import (
     evaluate_split,
     evaluate_with_prior_adjustment,
     flatten_dict,
@@ -31,52 +24,24 @@ from baseline.tracking import (
 )
 
 DEFAULT_TUNE_CONFIGS = [
-    "configs/tuned/xgboost_tune.yaml",
-    "configs/tuned/catboost_tune.yaml",
+    "src/configs/tuned/xgboost_tune.yaml",
+    "src/configs/tuned/catboost_tune.yaml",
 ]
-
-
-def resolve_project_path(path_value: str | Path) -> Path:
-    """Resolve relative paths against the emg-gesture-recognition root."""
-    path = Path(path_value)
-    return path if path.is_absolute() else PROJECT_DIR / path
-
-
-def resolve_config_path(
-    config_path: str | Path, relative_to: Path | None = None
-) -> Path:
-    """Resolve a config path from relative_to, cwd, src/, src/configs/, or project root."""
-    path = Path(config_path)
-    if path.is_absolute():
-        return path
-    bases = [
-        b
-        for b in (relative_to, Path.cwd(), SRC_DIR, SRC_DIR / "configs", PROJECT_DIR)
-        if b is not None
-    ]
-    for base in bases:
-        candidate = base / path
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(f"Config file not found: {config_path}")
 
 
 def load_saved_data(processed_dir: Path) -> tuple:
     """Read preprocessed feature splits saved by preprocess_pipiline.py."""
-    features_path = processed_dir / "features.npz"
-    if not features_path.exists():
+    split_names = ("X_train", "y_train", "X_val", "y_val", "X_test", "y_test")
+    missing = [name for name in split_names if not (processed_dir / f"{name}.npy").exists()]
+    if missing:
         raise FileNotFoundError(
-            f"Preprocessed data file not found at {features_path}. "
+            f"Preprocessed split files missing in {processed_dir}: {', '.join(missing)}. "
             "Run src/preprocess_pipiline.py first."
         )
-
-    with np.load(features_path, allow_pickle=False) as data:
-        X_train = data["X_train"]
-        y_train = data["y_train"]
-        X_val = data["X_val"]
-        y_val = data["y_val"]
-        X_test = data["X_test"]
-        y_test = data["y_test"]
+    X_train, y_train, X_val, y_val, X_test, y_test = (
+        np.load(processed_dir / f"{name}.npy", allow_pickle=False)
+        for name in split_names
+    )
 
     metadata_path = processed_dir / "metadata.json"
     metadata = {}
@@ -119,13 +84,12 @@ def save_best_config(
     output_path: Path,
     tune_cfg: dict,
     best_params: dict,
-    data_cfg_path: Path,
 ) -> Path:
     """Write the best tuned parameters as a standalone model YAML config."""
     best_cfg = {
         "experiment_name": tune_cfg["experiment_name"],
         "tracking_uri": tune_cfg.get("tracking_uri", "sqlite:///mlflow.db"),
-        "data_config": os.path.relpath(data_cfg_path, output_path.parent),
+        "data_config": "src/configs/data.yaml",
         "model": {
             "name": tune_cfg["model"]["name"],
             "params": best_params,
@@ -142,18 +106,16 @@ def run_tuning(
     n_trials_override: int | None = None,
 ) -> dict:
     """Run Optuna TPE hyperparameter tuning for one model config and log to MLflow."""
-    resolved_tune_cfg = resolve_config_path(config_path)
+    resolved_tune_cfg = Path(config_path)
     with open(resolved_tune_cfg, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    resolved_data_cfg = resolve_config_path(
-        cfg["data_config"], relative_to=resolved_tune_cfg.parent
-    )
+    resolved_data_cfg = Path(cfg["data_config"])
     with open(resolved_data_cfg, "r", encoding="utf-8") as f:
         data_cfg = yaml.safe_load(f)
 
     dataset_cfg = data_cfg["dataset"]
-    processed_dir = resolve_project_path(dataset_cfg["processed_dir"])
+    processed_dir = Path(dataset_cfg["processed_dir"])
     num_classes = int(dataset_cfg["num_classes"])
 
     X_train, y_train, X_val, y_val, X_test, y_test, _ = load_saved_data(processed_dir)
@@ -175,7 +137,6 @@ def run_tuning(
     tracking_uri = setup_mlflow(
         tracking_uri=cfg.get("tracking_uri", "sqlite:///mlflow.db"),
         experiment_name=cfg["experiment_name"],
-        project_dir=PROJECT_DIR,
     )
 
     optuna.logging.set_verbosity(optuna.logging.WARNING)
@@ -287,7 +248,6 @@ def run_tuning(
             output_path=resolved_tune_cfg.parent / best_cfg_rel,
             tune_cfg=cfg,
             best_params=best_params,
-            data_cfg_path=resolved_data_cfg,
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:

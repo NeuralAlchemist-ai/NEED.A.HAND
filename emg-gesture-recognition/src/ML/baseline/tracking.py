@@ -19,23 +19,11 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 
-def resolve_tracking_uri(tracking_uri: str, project_dir: Path) -> str:
-    """Resolve relative SQLite MLflow tracking URIs against project_dir."""
-    prefix = "sqlite:///"
-    if tracking_uri.startswith(prefix):
-        db_part = tracking_uri[len(prefix) :]
-        if not db_part.startswith("/") and db_part != ":memory:":
-            db_path = (project_dir / db_part).resolve()
-            return f"{prefix}{db_path}"
-    return tracking_uri
-
-
-def setup_mlflow(tracking_uri: str, experiment_name: str, project_dir: Path) -> str:
+def setup_mlflow(tracking_uri: str, experiment_name: str) -> str:
     """Configure MLflow SQLite tracking and artifact storage for the project."""
-    resolved_uri = resolve_tracking_uri(tracking_uri, project_dir)
-    mlflow.set_tracking_uri(resolved_uri)
+    mlflow.set_tracking_uri(tracking_uri)
 
-    artifact_dir = (project_dir / "mlartifacts").resolve()
+    artifact_dir = Path("mlartifacts").resolve()
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
     experiment = mlflow.get_experiment_by_name(experiment_name)
@@ -45,7 +33,7 @@ def setup_mlflow(tracking_uri: str, experiment_name: str, project_dir: Path) -> 
             artifact_location=artifact_dir.as_uri(),
         )
     mlflow.set_experiment(experiment_name)
-    return resolved_uri
+    return tracking_uri
 
 
 def flatten_dict(data: dict, prefix: str = "") -> dict:

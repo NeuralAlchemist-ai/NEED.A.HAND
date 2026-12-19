@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import sys
 import time
 from pathlib import Path
 
@@ -11,14 +10,8 @@ import mlflow
 import numpy as np
 import yaml
 
-ML_DIR = Path(__file__).resolve().parents[1]
-SRC_DIR = Path(__file__).resolve().parents[2]
-PROJECT_DIR = Path(__file__).resolve().parents[3]
-if str(ML_DIR) not in sys.path:
-    sys.path.insert(0, str(ML_DIR))
-
-from baseline.models import get_model
-from baseline.tracking import (
+from .models import get_model
+from .tracking import (
     evaluate_split,
     evaluate_with_prior_adjustment,
     flatten_dict,
@@ -28,52 +21,28 @@ from baseline.tracking import (
 )
 
 DEFAULT_CONFIGS = [
-    "configs/baseline/random_forest.yaml",
-    "configs/baseline/xgboost.yaml",
-    "configs/baseline/lda.yaml",
-    "configs/baseline/svm.yaml",
-    "configs/baseline/lightgbm.yaml",
-    "configs/baseline/catboost.yaml",
+    "src/configs/baseline/random_forest.yaml",
+    "src/configs/baseline/xgboost.yaml",
+    "src/configs/baseline/lda.yaml",
+    "src/configs/baseline/svm.yaml",
+    "src/configs/baseline/lightgbm.yaml",
+    "src/configs/baseline/catboost.yaml",
 ]
-
-
-def resolve_project_path(path_value: str | Path) -> Path:
-    """Resolve relative paths against the emg-gesture-recognition root."""
-    path = Path(path_value)
-    return path if path.is_absolute() else PROJECT_DIR / path
-
-
-def resolve_config_path(
-    config_path: str | Path, relative_to: Path | None = None
-) -> Path:
-    """Resolve a config path from relative_to, cwd, src/, src/configs/, or project root."""
-    path = Path(config_path)
-    if path.is_absolute():
-        return path
-    bases = [b for b in (relative_to, Path.cwd(), SRC_DIR, SRC_DIR / "configs", PROJECT_DIR) if b is not None]
-    for base in bases:
-        candidate = base / path
-        if candidate.exists():
-            return candidate
-    raise FileNotFoundError(f"Config file not found: {config_path}")
 
 
 def load_saved_data(processed_dir: Path) -> tuple:
     """Read preprocessed feature splits saved by preprocess_pipiline.py."""
-    features_path = processed_dir / "features.npz"
-    if not features_path.exists():
+    split_names = ("X_train", "y_train", "X_val", "y_val", "X_test", "y_test")
+    missing = [name for name in split_names if not (processed_dir / f"{name}.npy").exists()]
+    if missing:
         raise FileNotFoundError(
-            f"Preprocessed data file not found at {features_path}. "
+            f"Preprocessed split files missing in {processed_dir}: {', '.join(missing)}. "
             "Run src/preprocess_pipiline.py first."
         )
-
-    with np.load(features_path, allow_pickle=False) as data:
-        X_train = data["X_train"]
-        y_train = data["y_train"]
-        X_val = data["X_val"]
-        y_val = data["y_val"]
-        X_test = data["X_test"]
-        y_test = data["y_test"]
+    X_train, y_train, X_val, y_val, X_test, y_test = (
+        np.load(processed_dir / f"{name}.npy", allow_pickle=False)
+        for name in split_names
+    )
 
     metadata_path = processed_dir / "metadata.json"
     metadata = {}
@@ -86,18 +55,16 @@ def load_saved_data(processed_dir: Path) -> tuple:
 
 def run_training(config_path: str | Path) -> dict:
     """Train and evaluate one baseline model and track the run in MLflow."""
-    resolved_model_cfg = resolve_config_path(config_path)
+    resolved_model_cfg = Path(config_path)
     with open(resolved_model_cfg, "r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
 
-    resolved_data_cfg = resolve_config_path(
-        cfg["data_config"], relative_to=resolved_model_cfg.parent
-    )
+    resolved_data_cfg = Path(cfg["data_config"])
     with open(resolved_data_cfg, "r", encoding="utf-8") as f:
         data_cfg = yaml.safe_load(f)
 
     dataset_cfg = data_cfg["dataset"]
-    processed_dir = resolve_project_path(dataset_cfg["processed_dir"])
+    processed_dir = Path(dataset_cfg["processed_dir"])
     num_classes = int(dataset_cfg["num_classes"])
 
     X_train, y_train, X_val, y_val, X_test, y_test, metadata = load_saved_data(
@@ -107,7 +74,6 @@ def run_training(config_path: str | Path) -> dict:
     tracking_uri = setup_mlflow(
         tracking_uri=cfg.get("tracking_uri", "sqlite:///mlflow.db"),
         experiment_name=cfg["experiment_name"],
-        project_dir=PROJECT_DIR,
     )
 
     model_cfg = cfg["model"]
