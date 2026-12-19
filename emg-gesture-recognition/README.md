@@ -25,7 +25,7 @@ Raw NinaPro DB2 stimulus IDs are mapped into **6 prosthetic actions** in [`src/c
 emg-gesture-recognition/
 ├── data/
 │   ├── raw/DB2_s1..DB2_s20/           # Raw NinaPro DB2 .mat recordings
-│   └── processed/DB2_all_6class/      # Saved features.npz & metadata.json
+│   └── processed/DB2_all_6class/      # Saved .npy splits & metadata.json
 ├── src/
 │   ├── configs/
 │   │   ├── data.yaml                  # Dataset, preprocessing, mapping & balancing config
@@ -35,7 +35,7 @@ emg-gesture-recognition/
 │   │   ├── baseline/
 │   │   │   ├── models.py              # Model factory (RF, XGB, LGBM, CatBoost, LDA, SVM)
 │   │   │   ├── tracking.py            # MLflow logging, plots & Bayes prior adjustment
-│   │   │   └── train.py               # Train/evaluate models from saved features.npz
+│   │   │   └── train.py               # Train/evaluate models from saved .npy splits
 │   │   └── tuned/
 │   │       └── tune_model.py          # Optuna TPE hyperparameter tuning
 │   └── preprocess_pipiline.py         # Multi-subject preprocessing & feature extraction
@@ -47,7 +47,9 @@ emg-gesture-recognition/
 
 ## 3. Preprocessing & Feature Engineering
 
-[`src/preprocess_pipiline.py`](src/preprocess_pipiline.py) processes all 40 recordings and saves reusable splits to `data/processed/DB2_all_6class/`:
+[`src/preprocess_pipiline.py`](src/preprocess_pipiline.py) processes all 40 recordings and saves reusable splits to `data/processed/DB2_all_6class/` as six uncompressed NumPy files: `X_train.npy`, `y_train.npy`, `X_val.npy`, `y_val.npy`, `X_test.npy`, and `y_test.npy`. Load them with NumPy alone; for PyTorch, `torch.from_numpy(np.load("X_train.npy"))` can be passed directly to a `TensorDataset`.
+
+With `save_windows: true` in `src/configs/data.yaml`, the matching raw `(N, 6, 400)` float32 window tensors and labels are saved as the same six `.npy` filenames under `data/windows/`. Training windows use the same rest downsampling and wrist rejection selection as the feature splits.
 
 1. **Channel Selection**: 6 forearm channels `[0, 1, 3, 4, 5, 7]` at `2000 Hz`.
 2. **Leak-Free Normalization**: Per-recording z-score normalization fit strictly on training repetitions `[0, 1, 2, 3, 4]`.
@@ -65,7 +67,7 @@ emg-gesture-recognition/
 
 ## 4. Training, Tuning & Prior Adjustment
 
-- **Config-Driven Training**: [`src/ML/baseline/train.py`](src/ML/baseline/train.py) reads the saved `features.npz` directly without rerunning preprocessing.
+- **Config-Driven Training**: [`src/ML/baseline/train.py`](src/ML/baseline/train.py) reads the saved `.npy` feature splits directly without rerunning preprocessing.
 - **Hyperparameter Tuning (Optuna TPE)**: [`src/ML/tuned/tune_model.py`](src/ML/tuned/tune_model.py) optimizes `val_f1_macro` using `TPESampler` on `train`/`val` only and exports `xgboost_best.yaml` and `catboost_best.yaml`.
 - **Bayes' Rule Prior Adjustment**: Because Class `0` is undersampled during training (`~16.7%`) compared to real/validation distributions (`~81.8%`), [`tracking.py`](src/ML/baseline/tracking.py) tunes a Class `0` probability multiplier $\alpha$ on `X_val` and renormalizes predicted probabilities before `argmax`:
   $$P_{\text{adjusted}}(y=c \mid x) \propto P_{\text{model}}(y=c \mid x) \times \frac{P_{\text{real}}(y=c)}{P_{\text{train}}(y=c)}$$
@@ -74,27 +76,30 @@ emg-gesture-recognition/
 
 ## 5. Usage
 
-Run commands from the repository root (`NEED.A.HAND/`):
+Run all commands from `emg-gesture-recognition/`:
 
 ```bash
-# 1. Install dependencies (single root .venv)
-uv sync
+# 1. Install dependencies from the repository root project
+uv sync --project ..
 
-# 2. Preprocess all 20 subjects and save features.npz
-uv run python emg-gesture-recognition/src/preprocess_pipiline.py
+# 2. Preprocess all 20 subjects and save .npy splits
+uv run --project .. python src/preprocess_pipiline.py
 
 # 3. Train baseline models
-uv run python emg-gesture-recognition/src/ML/baseline/train.py
+uv run --project .. python src/ML/baseline/train.py
 
 # Or run specific configs (including tuned best configs)
-uv run python emg-gesture-recognition/src/ML/baseline/train.py \
-  --configs configs/baseline/random_forest.yaml configs/tuned/xgboost_best.yaml configs/tuned/catboost_best.yaml
+uv run --project .. python src/ML/baseline/train.py \
+  --configs src/configs/baseline/random_forest.yaml src/configs/tuned/xgboost_best.yaml src/configs/tuned/catboost_best.yaml
 
 # 4. Run Optuna TPE hyperparameter tuning (XGBoost & CatBoost)
-uv run python emg-gesture-recognition/src/ML/tuned/tune_model.py
+uv run --project .. python src/ML/tuned/tune_model.py
 
 # 5. Launch MLflow UI
-uv run mlflow ui --backend-store-uri sqlite:///emg-gesture-recognition/mlflow.db
+uv run --project .. mlflow ui --backend-store-uri sqlite:///mlflow.db
+
+# 6. Train the deep learning model
+uv run --project .. python -m src.DL.train
 ```
 
 ---
