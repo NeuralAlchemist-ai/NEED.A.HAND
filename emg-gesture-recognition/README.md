@@ -83,23 +83,21 @@ Run all commands from `emg-gesture-recognition/`:
 uv sync --project ..
 
 # 2. Preprocess all 20 subjects and save .npy splits
-uv run --project .. python src/preprocess_pipiline.py
+uv run --project .. python -m src.preprocess_pipiline
 
 # 3. Train baseline models
-uv run --project .. python src/ML/baseline/train.py
+uv run --project .. python -m src.ML.baseline.train
 
 # Or run specific configs (including tuned best configs)
-uv run --project .. python src/ML/baseline/train.py \
+uv run --project .. python -m src.ML.baseline.train \
   --configs src/configs/baseline/random_forest.yaml src/configs/tuned/xgboost_best.yaml src/configs/tuned/catboost_best.yaml
 
 # 4. Run Optuna TPE hyperparameter tuning (XGBoost & CatBoost)
-uv run --project .. python src/ML/tuned/tune_model.py
+uv run --project .. python -m src.ML.tuned.tune_model
 
 # 5. Launch MLflow UI
 uv run --project .. mlflow ui --backend-store-uri sqlite:///mlflow.db
 
-# 6. Train the deep learning model
-uv run --project .. python -m src.DL.train
 ```
 
 ---
