@@ -10,7 +10,7 @@ Raw NinaPro DB2 stimulus IDs are mapped into **6 prosthetic actions** in [`src/c
 
 | Class | Prosthetic Action | NinaPro DB2 Source |
 | :---: | :--- | :--- |
-| `0` | **Rest** (Neutral / Hold) | `E1 / E2 -> 0` (+ `25%` of `E1 -> 13, 14` wrist flexion/extension in training) |
+| `0` | **Rest** (Neutral / Hold) | `E1 / E2 -> 0` |
 | `1` | **Hand Open** | `E1 -> 5` |
 | `2` | **Power Grasp / Fist** | `E1 -> 6`, `E2 -> 18` |
 | `3` | **Precision Pinch** | `E2 -> 20, 23` |
@@ -56,12 +56,12 @@ With `save_windows: true` in `src/configs/data.yaml`, the matching raw `(N, 6, 4
 3. **Windowing**: `200 ms` (`400` samples) windows with `50 ms` (`100` samples) stride, keeping single-repetition, pure-label windows.
 4. **Time-Domain Features** (`6 × 5 = 30` features per window): `MAV`, `RMS`, `WL`, `ZC`, `SSC` (threshold `0.1`).
 5. **Repetition-Based Split**:
-   - **Train**: repetitions `0–4` (`64,128` windows)
+   - **Train**: repetitions `0–4` (`85,504` windows after balancing)
    - **Val**: repetition `5` (`72,114` windows)
    - **Test**: repetition `6` (`72,716` windows)
 6. **Training-Only Balancing**:
-   - **Rest Downsampling**: randomly undersamples natural Class `0` (`254,491` → `8,107`) so total training Class `0` matches the mean count of active classes `1–5` (`10,688`).
-   - **Wrist Rejection**: includes `2,581` training windows from `E1` wrist flexion/extension (`13, 14`) labeled as Class `0` to suppress false triggers during wrist motion.
+   - **Rest Downsampling**: retains three times the mean active-class count: `32,064` natural Rest windows versus `10,688` mean windows per active class.
+   - **Wrist Rejection**: disabled for this baseline run; `fraction: 0.10` is configured for later experiments.
 
 ---
 
@@ -69,7 +69,7 @@ With `save_windows: true` in `src/configs/data.yaml`, the matching raw `(N, 6, 4
 
 - **Config-Driven Training**: [`src/ML/baseline/train.py`](src/ML/baseline/train.py) reads the saved `.npy` feature splits directly without rerunning preprocessing.
 - **Hyperparameter Tuning (Optuna TPE)**: [`src/ML/tuned/tune_model.py`](src/ML/tuned/tune_model.py) optimizes `val_f1_macro` using `TPESampler` on `train`/`val` only and exports `xgboost_best.yaml` and `catboost_best.yaml`.
-- **Bayes' Rule Prior Adjustment**: Because Class `0` is undersampled during training (`~16.7%`) compared to real/validation distributions (`~81.8%`), [`tracking.py`](src/ML/baseline/tracking.py) tunes a Class `0` probability multiplier $\alpha$ on `X_val` and renormalizes predicted probabilities before `argmax`:
+- **Bayes' Rule Prior Adjustment**: Class `0` remains less frequent during training (`~37.5%`) than in validation (`~81.8%`), so [`tracking.py`](src/ML/baseline/tracking.py) tunes a Class `0` probability multiplier $\alpha$ on `X_val` and renormalizes predicted probabilities before `argmax`:
   $$P_{\text{adjusted}}(y=c \mid x) \propto P_{\text{model}}(y=c \mid x) \times \frac{P_{\text{real}}(y=c)}{P_{\text{train}}(y=c)}$$
 
 ---
@@ -96,13 +96,15 @@ uv run --project .. python -m src.ML.baseline.train \
 uv run --project .. python -m src.ML.tuned.tune_model
 
 # 5. Launch MLflow UI
-uv run --project .. mlflow ui --backend-store-uri sqlite:///mlflow.db
+uv run --project .. mlflow ui --backend-store-uri sqlite:///../mlflow.db
 
 ```
 
 ---
 
-## 6. Results (`DB2_all_6class`, Test Set)
+## 6. Results from the previous balancing setup (`DB2_all_6class`, Test Set)
+
+These metrics were measured with the previous `1×` Rest target and wrist rejection enabled. They do not describe the current `3×` Rest baseline.
 
 | Model | $\alpha$ (tuned on `X_val`) | Test Acc (Raw → Adjusted) | Test Macro F1 (Raw → Adjusted) |
 | :--- | :---: | :---: | :---: |

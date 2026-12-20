@@ -6,6 +6,7 @@ import numpy as np
 import yaml
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.io import loadmat
+from scipy.signal import butter, sosfiltfilt
 
 
 # ============================================================
@@ -88,6 +89,9 @@ def select_channels(emg: np.ndarray, channels: list[int] = CHANNELS) -> np.ndarr
         raise ValueError("Selected channel index exceeds available channels.")
     return emg[:, channels]
 
+def bandpass_filter_emg(emg: np.ndarray, fs: int = 2000, lowcut: float = 20.0, highcut: float = 450.0) -> np.ndarray:
+    sos = butter(4, [lowcut, highcut], btype="bandpass", fs=fs, output="sos")
+    return sosfiltfilt(sos, emg, axis=0).astype(np.float32)
 
 def normalize_emg(
     emg: np.ndarray,
@@ -247,7 +251,7 @@ def balance_training_rest(
     wrist_indices = np.where((y_train == 0) & wrist_train_mask)[0]
 
     active_counts = [int(np.sum(y_train == c)) for c in range(1, num_classes)]
-    target_rest_count = int(round(np.mean(active_counts)))
+    target_rest_count = int(round(np.mean(active_counts) * 3.0))
 
     n_wrist = 0
     selected_wrist = np.empty(0, dtype=np.int64)

@@ -1,4 +1,5 @@
 experiment_name: "emg_cnn_gru_6ch_v2"
+tracking_uri: "sqlite:///../mlflow.db"
 
 data:
   data_dir: "data/windows"
