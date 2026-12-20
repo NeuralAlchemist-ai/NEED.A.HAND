@@ -121,8 +121,6 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--data-dir",
-        "--data_dir",
-        dest="data_dir",
         type=str,
         default=None,
         help="Override data.data_dir from the config.",
