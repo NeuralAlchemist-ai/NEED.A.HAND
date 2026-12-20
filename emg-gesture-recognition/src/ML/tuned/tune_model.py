@@ -88,7 +88,7 @@ def save_best_config(
     """Write the best tuned parameters as a standalone model YAML config."""
     best_cfg = {
         "experiment_name": tune_cfg["experiment_name"],
-        "tracking_uri": tune_cfg.get("tracking_uri", "sqlite:///mlflow.db"),
+        "tracking_uri": tune_cfg.get("tracking_uri", "sqlite:///../mlflow.db"),
         "data_config": "src/configs/data.yaml",
         "model": {
             "name": tune_cfg["model"]["name"],
@@ -135,7 +135,7 @@ def run_tuning(
     timeout = tuning_cfg.get("timeout_sec")
 
     tracking_uri = setup_mlflow(
-        tracking_uri=cfg.get("tracking_uri", "sqlite:///mlflow.db"),
+        tracking_uri=cfg.get("tracking_uri", "sqlite:///../mlflow.db"),
         experiment_name=cfg["experiment_name"],
     )
 

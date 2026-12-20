@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 
 import numpy as np
+import mlflow
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -12,6 +13,7 @@ from sklearn.metrics import accuracy_score, f1_score
 
 from .CNN_GRU import build_model
 from .data_utils import build_dataloaders
+from ..ML.baseline.tracking import flatten_dict, setup_mlflow
 
 
 def set_seed(seed: int = 42):
@@ -118,16 +120,23 @@ if __name__ == "__main__":
         default="src/configs/deep_learning/emg_cnn_gru.yaml",
     )
     parser.add_argument(
+        "--data-dir",
         "--data_dir",
+        dest="data_dir",
         type=str,
-        default="src/data/windows",
+        default=None,
+        help="Override data.data_dir from the config.",
     )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
-    cfg["data"]["data_dir"] = args.data_dir
+    if args.data_dir is not None:
+        cfg["data"]["data_dir"] = args.data_dir
     train_cfg = cfg["training"]
     set_seed(train_cfg.get("seed", 42))
+
+    tracking_uri = cfg.get("tracking_uri", "sqlite:///../mlflow.db")
+    setup_mlflow(tracking_uri, cfg["experiment_name"])
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
@@ -179,57 +188,85 @@ if __name__ == "__main__":
 
     tune_prior = cfg.get("inference", {}).get("tune_rest_prior", True)
 
-    for epoch in range(total_epochs):
-        model.train()
-        running_loss = 0.0
+    with mlflow.start_run(run_name=cfg["experiment_name"]):
+        mlflow.set_tags({"stage": "deep_learning", "model_arch": cfg["model"]["arch"]})
+        mlflow.log_params(flatten_dict(cfg))
+        mlflow.log_params({"device": str(device), "model_parameters": total_params})
+        mlflow.log_artifact(str(Path(args.config)), artifact_path="configs")
 
-        for inputs, labels in train_loader:
-            inputs = inputs.to(device, non_blocking=True)
-            labels = labels.to(device, non_blocking=True)
+        for epoch in range(total_epochs):
+            model.train()
+            running_loss = 0.0
 
-            optimizer.zero_grad()
-            outputs = model(inputs)
-            loss = criterion(outputs, labels)
-            loss.backward()
-            nn.utils.clip_grad_norm_(model.parameters(), max_norm=train_cfg.get("grad_clip", 1.0))
-            optimizer.step()
+            for inputs, labels in train_loader:
+                inputs = inputs.to(device, non_blocking=True)
+                labels = labels.to(device, non_blocking=True)
 
-            running_loss += loss.item() * inputs.size(0)
+                optimizer.zero_grad()
+                outputs = model(inputs)
+                loss = criterion(outputs, labels)
+                loss.backward()
+                nn.utils.clip_grad_norm_(model.parameters(), max_norm=train_cfg.get("grad_clip", 1.0))
+                optimizer.step()
 
-        scheduler.step()
-        train_loss = running_loss / len(train_loader.dataset)
+                running_loss += loss.item() * inputs.size(0)
 
-        inference_cfg = cfg.get("inference", {})
-        val_metrics = evaluate(
-            model,
-            val_loader,
-            criterion,
-            device,
-            tune_alpha=tune_prior,
-            alpha_min=float(inference_cfg.get("alpha_min", 1.0)),
-            alpha_max=float(inference_cfg.get("alpha_max", 20.0)),
+            scheduler.step()
+            train_loss = running_loss / len(train_loader.dataset)
+
+            inference_cfg = cfg.get("inference", {})
+            val_metrics = evaluate(
+                model,
+                val_loader,
+                criterion,
+                device,
+                tune_alpha=tune_prior,
+                alpha_min=float(inference_cfg.get("alpha_min", 1.0)),
+                alpha_max=float(inference_cfg.get("alpha_max", 20.0)),
+            )
+            saved = early_stopping(val_metrics["cal_f1"], model, best_alpha=val_metrics["alpha"])
+
+            current_lr = optimizer.param_groups[0]["lr"]
+            mlflow.log_metrics(
+                {
+                    "train_loss": float(train_loss),
+                    "val_loss": float(val_metrics["loss"]),
+                    "val_raw_f1_macro": float(val_metrics["raw_f1"]),
+                    "val_calibrated_f1_macro": float(val_metrics["cal_f1"]),
+                    "val_rest_alpha": float(val_metrics["alpha"]),
+                    "learning_rate": float(current_lr),
+                },
+                step=epoch + 1,
+            )
+
+            mark = " *" if saved else ""
+            print(
+                f"Epoch {epoch+1:02d}/{total_epochs:02d} | LR: {current_lr:.6f} | "
+                f"Train Loss: {train_loss:.4f} | Val Loss: {val_metrics['loss']:.4f} | "
+                f"Val Raw F1: {val_metrics['raw_f1']:.4f} | Val Cal F1: {val_metrics['cal_f1']:.4f} "
+                f"(alpha={val_metrics['alpha']:.2f}){mark}"
+            )
+
+            if early_stopping.early_stop:
+                print(f"Early stopping triggered at epoch {epoch+1}. Best Val Cal F1: {early_stopping.best_score:.4f}")
+                break
+
+        if not best_ckpt_path.is_file():
+            raise RuntimeError("Training ended without saving a best checkpoint.")
+        ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=True)
+        model.load_state_dict(ckpt["model_state_dict"])
+        test_metrics = evaluate(model, test_loader, criterion, device, tune_alpha=False, fixed_alpha=ckpt["best_alpha"])
+        mlflow.log_metrics(
+            {
+                "test_accuracy": float(test_metrics["acc"]),
+                "test_raw_f1_macro": float(test_metrics["raw_f1"]),
+                "test_calibrated_f1_macro": float(test_metrics["cal_f1"]),
+                "best_val_calibrated_f1_macro": float(ckpt["best_val_f1"]),
+                "best_rest_alpha": float(ckpt["best_alpha"]),
+            }
         )
-        saved = early_stopping(val_metrics["cal_f1"], model, best_alpha=val_metrics["alpha"])
-
-        current_lr = optimizer.param_groups[0]["lr"]
-        mark = " *" if saved else ""
-        print(
-            f"Epoch {epoch+1:02d}/{total_epochs:02d} | LR: {current_lr:.6f} | "
-            f"Train Loss: {train_loss:.4f} | Val Loss: {val_metrics['loss']:.4f} | "
-            f"Val Raw F1: {val_metrics['raw_f1']:.4f} | Val Cal F1: {val_metrics['cal_f1']:.4f} "
-            f"(alpha={val_metrics['alpha']:.2f}){mark}"
-        )
-
-        if early_stopping.early_stop:
-            print(f"Early stopping triggered at epoch {epoch+1}. Best Val Cal F1: {early_stopping.best_score:.4f}")
-            break
-
-    if not best_ckpt_path.is_file():
-        raise RuntimeError("Training ended without saving a best checkpoint.")
-    ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=True)
-    model.load_state_dict(ckpt["model_state_dict"])
-    test_metrics = evaluate(model, test_loader, criterion, device, tune_alpha=False, fixed_alpha=ckpt["best_alpha"])
-    print("\n=== FINAL TEST RESULTS (Rep 6) ===")
-    print(f"Test Accuracy:  {test_metrics['acc']:.4f}")
-    print(f"Test Raw F1:    {test_metrics['raw_f1']:.4f}")
-    print(f"Test Cal F1:    {test_metrics['cal_f1']:.4f} (using Val alpha={ckpt['best_alpha']:.2f})")
+        mlflow.log_artifact(str(best_ckpt_path), artifact_path="checkpoints")
+        print("\n=== FINAL TEST RESULTS (Rep 6) ===")
+        print(f"Test Accuracy:  {test_metrics['acc']:.4f}")
+        print(f"Test Raw F1:    {test_metrics['raw_f1']:.4f}")
+        print(f"Test Cal F1:    {test_metrics['cal_f1']:.4f} (using Val alpha={ckpt['best_alpha']:.2f})")
