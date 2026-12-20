@@ -117,9 +117,15 @@ if __name__ == "__main__":
         type=str,
         default="src/configs/deep_learning/emg_cnn_gru.yaml",
     )
+    parser.add_argument(
+        "--data_dir",
+        type=str,
+        default="src/data/windows",
+    )
     args = parser.parse_args()
 
     cfg = load_config(args.config)
+    cfg["data"]["data_dir"] = args.data_dir
     train_cfg = cfg["training"]
     set_seed(train_cfg.get("seed", 42))
 
