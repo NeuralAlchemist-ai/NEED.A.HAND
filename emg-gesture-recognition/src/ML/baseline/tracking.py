@@ -23,7 +23,7 @@ def setup_mlflow(tracking_uri: str, experiment_name: str) -> str:
     """Configure MLflow SQLite tracking and artifact storage for the project."""
     mlflow.set_tracking_uri(tracking_uri)
 
-    artifact_dir = Path("mlartifacts").resolve()
+    artifact_dir = Path("../mlartifacts").resolve()
     artifact_dir.mkdir(parents=True, exist_ok=True)
 
     experiment = mlflow.get_experiment_by_name(experiment_name)

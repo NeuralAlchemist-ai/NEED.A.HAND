@@ -41,11 +41,11 @@ balancing:
   seed: 42
   downsample_rest_train: true
   wrist_rejection:
-    enabled: true
+    enabled: false
     exercise: E1
     source_classes: [13, 14]   # Wrist flexion / extension -> mapped to 0 (Rest) in train
     target_class: 0
-    fraction: 0.25             # Small portion of wrist windows included as rejection data
+    fraction: 0.10             # Applied when wrist rejection is enabled
 
 split:
   train_repetitions: [0, 1, 2, 3, 4]

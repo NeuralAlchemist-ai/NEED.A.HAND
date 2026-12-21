@@ -72,7 +72,7 @@ def run_training(config_path: str | Path) -> dict:
     )
 
     tracking_uri = setup_mlflow(
-        tracking_uri=cfg.get("tracking_uri", "sqlite:///mlflow.db"),
+        tracking_uri=cfg.get("tracking_uri", "sqlite:///../mlflow.db"),
         experiment_name=cfg["experiment_name"],
     )
 

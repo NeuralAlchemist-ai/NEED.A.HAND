@@ -1,5 +1,5 @@
 experiment_name: emg-gesture-recognition-baseline
-tracking_uri: sqlite:///mlflow.db
+tracking_uri: sqlite:///../mlflow.db
 data_config: src/configs/data.yaml
 
 model:

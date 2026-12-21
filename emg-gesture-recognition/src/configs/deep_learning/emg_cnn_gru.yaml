@@ -1,4 +1,5 @@
-experiment_name: "emg_cnn_gru_6ch_v1"
+experiment_name: "emg_cnn_gru_6ch_v2"
+tracking_uri: "sqlite:///../mlflow.db"
 
 data:
   data_dir: "data/windows"
@@ -8,28 +9,30 @@ data:
   num_workers: 4
 
 model:
-  arch: "EMG_CNN_GRU"   
+  arch: "EMG_CNN_GRU"
   conv_channels: [32, 64, 128]
   kernel_sizes: [11, 7, 5]
   use_se: true
   se_reduction: 4
-  gru_hidden: 128                  
-  gru_layers: 2
-  bidirectional: true              
-  dropout: 0.3
+  gru_hidden: 64
+  gru_layers: 1
+  bidirectional: true
+  dropout: 0.4
+  num_heads: 4
+  window_size: 400
 
 training:
   seed: 42
   batch_size: 256
   epochs: 60
-  lr: 0.001
-  weight_decay: 0.0001
-  label_smoothing: 0.05
+  lr: 0.0005
+  weight_decay: 0.01
+  label_smoothing: 0.0
   warmup_epochs: 3
-  early_stopping_patience: 10
-  early_stopping_min_delta: 0.01
+  early_stopping_patience: 12
+  early_stopping_min_delta: 0.002
 
 inference:
-  tune_rest_prior: true            
+  tune_rest_prior: true
   alpha_min: 1.0
   alpha_max: 25.0
