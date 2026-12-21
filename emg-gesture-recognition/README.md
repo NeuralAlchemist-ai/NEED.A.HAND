@@ -29,11 +29,11 @@ emg-gesture-recognition/
 ├── src/
 │   ├── configs/
 │   │   ├── data.yaml                  # Dataset, preprocessing, mapping & balancing config
-│   │   ├── baseline/                  # random_forest, xgboost, lightgbm, catboost, lda, svm
+│   │   ├── baseline/                  # random_forest, xgboost, lightgbm, catboost, lda
 │   │   └── tuned/                     # Optuna TPE search spaces & *_best.yaml outputs
 │   ├── ML/
 │   │   ├── baseline/
-│   │   │   ├── models.py              # Model factory (RF, XGB, LGBM, CatBoost, LDA, SVM)
+│   │   │   ├── models.py              # Model factory (RF, XGB, LGBM, CatBoost, LDA)
 │   │   │   ├── tracking.py            # MLflow logging, plots & Bayes prior adjustment
 │   │   │   └── train.py               # Train/evaluate models from saved .npy splits
 │   │   └── tuned/

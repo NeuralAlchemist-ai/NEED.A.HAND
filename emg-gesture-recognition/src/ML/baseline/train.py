@@ -24,7 +24,6 @@ DEFAULT_CONFIGS = [
     "src/configs/baseline/random_forest.yaml",
     "src/configs/baseline/xgboost.yaml",
     "src/configs/baseline/lda.yaml",
-    "src/configs/baseline/svm.yaml",
     "src/configs/baseline/lightgbm.yaml",
     "src/configs/baseline/catboost.yaml",
 ]
