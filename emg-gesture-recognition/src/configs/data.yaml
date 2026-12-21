@@ -1,22 +1,29 @@
 dataset:
-  name: ninapro_db2_all_6class
+  name: ninapro_db2_all_8class
   raw_dir: data/raw
   subject_glob: DB2_s*
   exercises: [E1, E2]
-  processed_dir: data/processed/DB2_all_6class
+  processed_dir: data/processed/DB2_all_8class
   windows_dir: data/windows
   fs: 2000
-  num_classes: 6
+  num_classes: 8
   class_names:
     "0": Rest
     "1": Hand Open
-    "2": Power Grasp / Fist
-    "3": Precision Pinch
+    "2": Power Fist
+    "3": Tripod Pinch
     "4": Lateral / Key Grip
     "5": Index Point
+    "6": Wrist Flexion
+    "7": Wrist Extension
 
 preprocessing:
   channels: [0, 1, 3, 4, 5, 7]
+  bandpass:
+    enabled: true
+    lowcut_hz: 20.0
+    highcut_hz: 450.0
+    order: 4
   window_ms: 200
   stride_ms: 50
   min_label_purity: 1.0
@@ -27,25 +34,23 @@ preprocessing:
 class_mapping:
   E1:
     0: 0    # Rest
-    5: 1    # Hand Open (Fingers abducted & extended)
-    6: 2    # Power Grasp / Fist
-    7: 5    # Index Point (Pointing index)
+    5: 1    # Hand Open
+    6: 2    # Power Fist
+    7: 5    # Index Point
+    13: 6   # Wrist Flexion
+    14: 7   # Wrist Extension
   E2:
     0: 0    # Rest
-    18: 2   # Power Grasp / Fist (Large diameter grasp)
-    20: 3   # Precision Pinch (Prismatic four fingers)
-    23: 3   # Precision Pinch (Tripod grasp)
-    31: 4   # Lateral / Key Grip (Lateral grasp)
+    18: 2   # Power Fist
+    23: 3   # Tripod Pinch
+    31: 4   # Lateral / Key Grip
 
 balancing:
   seed: 42
   downsample_rest_train: true
+  rest_multiplier: 3.0
   wrist_rejection:
     enabled: false
-    exercise: E1
-    source_classes: [13, 14]   # Wrist flexion / extension -> mapped to 0 (Rest) in train
-    target_class: 0
-    fraction: 0.10             # Applied when wrist rejection is enabled
 
 split:
   train_repetitions: [0, 1, 2, 3, 4]
