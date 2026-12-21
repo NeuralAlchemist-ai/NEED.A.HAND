@@ -8,12 +8,12 @@ model:
     eval_metric: mlogloss
     random_state: 42
     n_jobs: -1
-    n_estimators: 200
+    n_estimators: 600
     max_depth: 9
-    learning_rate: 0.2817137699550158
-    subsample: 0.939686641762385
-    colsample_bytree: 0.7919603001576373
-    min_child_weight: 6
-    reg_alpha: 8.643433216996176e-08
-    reg_lambda: 0.1379372891746276
-    gamma: 0.31739665115320953
+    learning_rate: 0.0274385503568888
+    subsample: 0.7963345640152357
+    colsample_bytree: 0.6586899436731568
+    min_child_weight: 2
+    reg_alpha: 1.0773887552944797e-07
+    reg_lambda: 4.130569283851671e-08
+    gamma: 1.4289414251675168
