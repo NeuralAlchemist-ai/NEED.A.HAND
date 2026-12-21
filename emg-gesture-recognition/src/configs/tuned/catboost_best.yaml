@@ -1,4 +1,4 @@
-experiment_name: emg-gesture-recognition-tuned
+experiment_name: emg-gesture-recognition-8class-tuned
 tracking_uri: sqlite:///../mlflow.db
 data_config: src/configs/data.yaml
 model:
@@ -8,9 +8,9 @@ model:
     random_seed: 42
     verbose: 0
     thread_count: -1
-    iterations: 500
+    iterations: 700
     depth: 9
-    learning_rate: 0.1205712628744377
-    l2_leaf_reg: 5.059143643296369
-    random_strength: 0.7800932022121826
-    bagging_temperature: 0.3119890406724053
+    learning_rate: 0.18894822983378312
+    l2_leaf_reg: 4.96152157434177
+    random_strength: 2.079368204093015
+    bagging_temperature: 0.23024077641492108
