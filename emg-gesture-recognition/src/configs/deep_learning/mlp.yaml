@@ -1,0 +1,35 @@
+experiment_name: "emg_mlp_6ch_8class_v1"
+tracking_uri: "sqlite:///../mlflow.db"
+
+data:
+  data_dir: "data/processed/DB2_all_8class"
+  n_channels: 6
+  n_features: 30
+  n_classes: 8
+  num_workers: 4
+  scale_features: true
+
+model:
+  arch: "MLP"
+  input_size: 30
+  hidden_size_1: 256
+  hidden_size_2: 128
+  hidden_size_3: 64
+  n_classes: 8
+  dropout: 0.3
+
+training:
+  seed: 42
+  batch_size: 256
+  epochs: 80
+  lr: 0.001
+  weight_decay: 0.01
+  label_smoothing: 0.0
+  warmup_epochs: 3
+  early_stopping_patience: 15
+  early_stopping_min_delta: 0.001
+
+inference:
+  tune_rest_prior: true
+  alpha_min: 1.0
+  alpha_max: 15.0

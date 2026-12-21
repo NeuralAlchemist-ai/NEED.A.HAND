@@ -1,0 +1,34 @@
+experiment_name: "emg_dwt_resnet_6ch_8class_v1"
+tracking_uri: "sqlite:///../mlflow.db"
+
+data:
+  data_dir: "data/windows"
+  n_channels: 6
+  window_size: 400
+  n_classes: 8
+  num_workers: 4
+
+model:
+  arch: "EMG_DWT_ResNet"
+  base_channels: 32
+  kernel_sizes: [5, 5, 3]
+  wavelet: "db4"
+  use_se: true
+  se_reduction: 4
+  dropout: 0.35
+
+training:
+  seed: 42
+  batch_size: 256
+  epochs: 60
+  lr: 0.0005
+  weight_decay: 0.01
+  label_smoothing: 0.0
+  warmup_epochs: 3
+  early_stopping_patience: 12
+  early_stopping_min_delta: 0.001
+
+inference:
+  tune_rest_prior: true
+  alpha_min: 1.0
+  alpha_max: 15.0
