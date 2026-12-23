@@ -27,8 +27,8 @@ def build_model(cfg: dict) -> nn.Module:
     
     models = {
         "MLP": MLP,
-        "CNN_GRU": EMG_CNN_GRU,
-        "DWT_ResNet": EMG_DWT_ResNet,
+        "EMG_CNN_GRU": EMG_CNN_GRU,
+        "EMG_DWT_ResNet": EMG_DWT_ResNet,
     }
     if model_cfg["arch"] not in models:
         raise ValueError(f"Unknown model architecture: {model_cfg['arch']}")
