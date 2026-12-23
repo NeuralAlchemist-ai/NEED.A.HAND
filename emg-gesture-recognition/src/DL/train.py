@@ -11,7 +11,9 @@ import torch.optim as optim
 import yaml
 from sklearn.metrics import accuracy_score, f1_score
 
-from src.DL.models import MLP, EMG_CNN_GRU, EMG_DWT_ResNet
+from src.DL.models.MLP import MLP
+from src.DL.models.CNN_GRU import EMG_CNN_GRU
+from src.DL.models.DWT_ResNet import EMG_DWT_ResNet
 from .data_utils import build_dataloaders
 from ..ML.baseline.tracking import flatten_dict, setup_mlflow
 
