@@ -9,23 +9,7 @@ from scipy.io import loadmat
 from scipy.signal import butter, sosfiltfilt
 
 
-# ============================================================
-# 1. DEFAULT PATHS & CONFIGURATION
-# ============================================================
-
 DEFAULT_CONFIG_PATH = Path("src/configs/data.yaml")
-
-FS = 2000
-CHANNELS = [0, 1, 3, 4, 5, 7]
-WINDOW_MS = 200
-STRIDE_MS = 50
-MIN_LABEL_PURITY = 1.0
-TRAIN_REPETITIONS = [0, 1, 2, 3, 4]
-VAL_REPETITIONS = [5]
-TEST_REPETITIONS = [6]
-NUM_CLASSES = 6
-FEATURE_THRESHOLD = 0.1
-FEATURE_NAMES = ["MAV", "RMS", "WL", "ZC", "SSC"]
 
 
 def load_data_config(config_path: str | Path = DEFAULT_CONFIG_PATH) -> dict:
@@ -83,20 +67,22 @@ def load_recording(mat_path: str | Path):
     return emg, labels, repetitions
 
 
-def select_channels(emg: np.ndarray, channels: list[int] = CHANNELS) -> np.ndarray:
+def select_channels(emg: np.ndarray, channels: list[int]) -> np.ndarray:
     """Select configured EMG channels."""
     if max(channels) >= emg.shape[1]:
         raise ValueError("Selected channel index exceeds available channels.")
     return emg[:, channels]
 
-def bandpass_filter_emg(emg: np.ndarray, fs: int = 2000, lowcut: float = 20.0, highcut: float = 450.0) -> np.ndarray:
-    sos = butter(4, [lowcut, highcut], btype="bandpass", fs=fs, output="sos")
+def bandpass_filter_emg(
+    emg: np.ndarray, fs: int, lowcut: float, highcut: float, order: int
+) -> np.ndarray:
+    sos = butter(order, [lowcut, highcut], btype="bandpass", fs=fs, output="sos")
     return sosfiltfilt(sos, emg, axis=0).astype(np.float32)
 
 def normalize_emg(
     emg: np.ndarray,
     repetitions: np.ndarray,
-    train_repetitions: list[int] = TRAIN_REPETITIONS,
+    train_repetitions: list[int],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Fit per-recording z-score statistics using training repetitions only."""
     train_mask = np.isin(repetitions, train_repetitions)
@@ -120,10 +106,10 @@ def create_windows(
     emg: np.ndarray,
     labels: np.ndarray,
     repetitions: np.ndarray,
-    fs: int = FS,
-    window_ms: int = WINDOW_MS,
-    stride_ms: int = STRIDE_MS,
-    min_label_purity: float = MIN_LABEL_PURITY,
+    fs: int,
+    window_ms: int,
+    stride_ms: int,
+    min_label_purity: float,
     allowed_labels: set[int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Create valid single-repetition windows matching label purity and allowed_labels."""
@@ -165,7 +151,7 @@ def create_windows(
 
 def extract_features(
     X: np.ndarray,
-    feature_threshold: float = FEATURE_THRESHOLD,
+    feature_threshold: float,
 ) -> np.ndarray:
     """Extract MAV, RMS, WL, ZC, SSC features from [N, channels, samples]."""
     mav = np.mean(np.abs(X), axis=2)
@@ -206,7 +192,7 @@ def map_and_filter_windows(
     train_repetitions: list[int],
     wrist_cfg: dict,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Map raw NinaPro IDs to target 6-class labels and tag training wrist rejection."""
+    """Map raw NinaPro IDs to configured target labels and tag wrist rejection."""
     keep_mask = np.zeros(len(raw_y), dtype=bool)
     mapped_y = np.full(len(raw_y), -1, dtype=np.int64)
     is_wrist_rejection = np.zeros(len(raw_y), dtype=bool)
@@ -240,7 +226,7 @@ def balance_training_rest(
     num_classes: int,
     balancing_cfg: dict,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
-    """Undersample class 0 (Rest) to match active classes 1..5 and mix wrist rejection."""
+    """Undersample Rest relative to the mean active-class count."""
     rng = np.random.default_rng(int(balancing_cfg.get("seed", 42)))
     downsample_rest = bool(balancing_cfg.get("downsample_rest_train", True))
     wrist_cfg = balancing_cfg.get("wrist_rejection", {})
@@ -251,7 +237,8 @@ def balance_training_rest(
     wrist_indices = np.where((y_train == 0) & wrist_train_mask)[0]
 
     active_counts = [int(np.sum(y_train == c)) for c in range(1, num_classes)]
-    target_rest_count = int(round(np.mean(active_counts) * 3.0))
+    rest_multiplier = float(balancing_cfg.get("rest_multiplier", 3.0))
+    target_rest_count = int(round(np.mean(active_counts) * rest_multiplier))
 
     n_wrist = 0
     selected_wrist = np.empty(0, dtype=np.int64)
@@ -394,6 +381,7 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
     cfg = load_data_config(config_path)
     dataset_cfg = cfg["dataset"]
     prep_cfg = cfg["preprocessing"]
+    filter_cfg = prep_cfg["bandpass"]
     split_cfg = cfg["split"]
     balancing_cfg = cfg["balancing"]
     wrist_cfg = balancing_cfg.get("wrist_rejection", {})
@@ -432,8 +420,17 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
 
         emg, labels, repetitions = load_recording(mat_path)
         emg_selected = select_channels(emg, channels=channels)
+        emg_filtered = emg_selected
+        if filter_cfg.get("enabled", True):
+            emg_filtered = bandpass_filter_emg(
+                emg_selected,
+                fs=fs,
+                lowcut=float(filter_cfg["lowcut_hz"]),
+                highcut=float(filter_cfg["highcut_hz"]),
+                order=int(filter_cfg["order"]),
+            )
         emg_norm, _, _ = normalize_emg(
-            emg_selected, repetitions, train_repetitions=train_reps
+            emg_filtered, repetitions, train_repetitions=train_reps
         )
 
         X_win, raw_y_win, win_reps = create_windows(

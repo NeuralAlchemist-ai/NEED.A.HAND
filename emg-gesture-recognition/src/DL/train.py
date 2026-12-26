@@ -11,7 +11,9 @@ import torch.optim as optim
 import yaml
 from sklearn.metrics import accuracy_score, f1_score
 
-from .CNN_GRU import build_model
+from src.DL.models.MLP import MLP
+from src.DL.models.CNN_GRU import EMG_CNN_GRU
+from src.DL.models.DWT_ResNet import EMG_DWT_ResNet
 from .data_utils import build_dataloaders
 from ..ML.baseline.tracking import flatten_dict, setup_mlflow
 
@@ -22,6 +24,17 @@ def set_seed(seed: int = 42):
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
+def build_model(cfg: dict) -> nn.Module:
+    model_cfg = cfg["model"]
+    
+    models = {
+        "MLP": MLP,
+        "EMG_CNN_GRU": EMG_CNN_GRU,
+        "EMG_DWT_ResNet": EMG_DWT_ResNet,
+    }
+    if model_cfg["arch"] not in models:
+        raise ValueError(f"Unknown model architecture: {model_cfg['arch']}")
+    return models[model_cfg["arch"]](model_cfg)
 
 def load_config(config_path: str) -> dict:
     with open(config_path, "r", encoding="utf-8") as f:

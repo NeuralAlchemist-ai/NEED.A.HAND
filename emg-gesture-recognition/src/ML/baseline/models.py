@@ -2,7 +2,6 @@ from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
-from sklearn.svm import SVC
 import lightgbm as lgb
 from catboost import CatBoostClassifier
 from xgboost import XGBClassifier
@@ -16,15 +15,6 @@ def _build_lda(params: dict):
         [
             ("scaler", StandardScaler()),
             ("classifier", LinearDiscriminantAnalysis(**params)),
-        ]
-    )
-
-
-def _build_svm(params: dict):
-    return Pipeline(
-        [
-            ("scaler", StandardScaler()),
-            ("classifier", SVC(**params)),
         ]
     )
 
@@ -44,7 +34,6 @@ def _build_catboost(params: dict):
 MODEL_BUILDERS = {
     "random_forest": _build_random_forest,
     "lda": _build_lda,
-    "svm": _build_svm,
     "xgboost": _build_xgboost,
     "lightgbm": _build_lightgbm,
     "catboost": _build_catboost,

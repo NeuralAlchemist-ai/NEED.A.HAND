@@ -1,4 +1,4 @@
-experiment_name: emg-gesture-recognition-tuned
+experiment_name: emg-gesture-recognition-8class-tuned
 tracking_uri: sqlite:///../mlflow.db
 data_config: src/configs/data.yaml
 best_config_output: catboost_best.yaml

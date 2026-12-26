@@ -124,13 +124,3 @@ class EMG_CNN_GRU(nn.Module):
         x = x.permute(0, 2, 1)  # (B, C, T) -> (B, T, C)
         out, _ = self.gru(x)
         return self.head(self.attention_pooling(out))
-
-
-def build_model(cfg: dict) -> nn.Module:
-    n_ch = cfg["data"]["n_channels"]
-    n_classes = cfg["data"]["n_classes"]
-    arch = cfg["model"]["arch"]
-
-    if arch == "EMG_CNN_GRU":
-        return EMG_CNN_GRU(n_ch, n_classes, cfg["model"])
-    raise ValueError(f"Unknown architecture: {arch}")

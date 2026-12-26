@@ -12,7 +12,6 @@ model:
   arch: "EMG_DWT_ResNet"
   base_channels: 32
   kernel_sizes: [5, 5, 3]
-  wavelet: "db4"
   use_se: true
   se_reduction: 4
   dropout: 0.35
