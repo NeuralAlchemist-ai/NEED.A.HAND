@@ -76,8 +76,10 @@ def _load_split(
     return EMGWindowDataset(X, y, augment=(split == "train" and arch != "MLP"))
 
 
-def build_dataloaders(cfg: dict) -> tuple[DataLoader, DataLoader, DataLoader]:
-    """Load the preprocessed train, validation, and test window splits."""
+def build_dataloaders(
+    cfg: dict, held_out_subject: int | None = None
+) -> tuple[DataLoader, DataLoader, DataLoader]:
+    """Load window splits, optionally filtering to one leave-subject-out fold."""
     data_cfg = cfg["data"]
     train_cfg = cfg["training"]
     arch = cfg["model"]["arch"]
@@ -97,6 +99,26 @@ def build_dataloaders(cfg: dict) -> tuple[DataLoader, DataLoader, DataLoader]:
         split: _load_split(data_dir, split, arch, n_channels, window_size, n_features)
         for split in _SPLITS
     }
+    if held_out_subject is not None:
+        for split in _SPLITS:
+            subject_path = data_dir / f"subject_{split}.npy"
+            if not subject_path.is_file():
+                raise FileNotFoundError(
+                    f"Missing {subject_path}; rerun src.preprocess_pipiline to save subject IDs."
+                )
+            subjects = np.load(subject_path, allow_pickle=False)
+            if subjects.ndim != 1 or len(subjects) != len(datasets[split]):
+                raise ValueError(
+                    f"Expected one subject ID per {split} window in {subject_path}; "
+                    f"got {subjects.shape} for {len(datasets[split])} windows."
+                )
+            keep = subjects == held_out_subject if split == "test" else subjects != held_out_subject
+            if not np.any(keep):
+                raise ValueError(
+                    f"LOSO subject {held_out_subject} leaves the {split} split empty."
+                )
+            datasets[split].X = datasets[split].X[keep]
+            datasets[split].y = datasets[split].y[keep]
     if arch == "MLP" and data_cfg.get("scale_features", False):
         train_x = datasets["train"].X
         mean = train_x.mean(dim=0, keepdim=True)

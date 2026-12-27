@@ -314,6 +314,8 @@ def save_processed_data(
     distributions: dict,
     balance_stats: dict,
     n_recordings: int,
+    loso_train: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
+    subject_splits: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
     windows_splits: tuple | None = None,
 ) -> Path:
     """Persist processed splits and metadata for downstream model training."""
@@ -330,17 +332,33 @@ def save_processed_data(
     for name, array in split_arrays.items():
         np.save(output_dir / f"{name}.npy", array, allow_pickle=False)
 
+    if loso_train is not None:
+        X_train_all, y_train_all, subject_train_all = loso_train
+        for name, array in {
+            "X_train_unbalanced": X_train_all,
+            "y_train_unbalanced": y_train_all,
+            "subject_train_unbalanced": subject_train_all,
+        }.items():
+            np.save(output_dir / f"{name}.npy", array, allow_pickle=False)
+
+    if subject_splits is not None:
+        for split, subjects in zip(("train", "val", "test"), subject_splits):
+            np.save(output_dir / f"subject_{split}.npy", subjects, allow_pickle=False)
+
     if windows_splits is not None:
-        Xw_train, yw_train, Xw_val, yw_val, Xw_test, yw_test = windows_splits
+        Xw_train, yw_train, subj_train, Xw_val, yw_val, subj_val, Xw_test, yw_test, subj_test = windows_splits
         windows_dir = Path(cfg["dataset"].get("windows_dir", "data/windows"))
         windows_dir.mkdir(parents=True, exist_ok=True)
         window_arrays = {
             "X_train": Xw_train,
             "y_train": yw_train,
+            "subject_train": subj_train,
             "X_val": Xw_val,
             "y_val": yw_val,
+            "subject_val": subj_val,
             "X_test": Xw_test,
             "y_test": yw_test,
+            "subject_test": subj_test,
         }
         for name, array in window_arrays.items():
             np.save(windows_dir / f"{name}.npy", array, allow_pickle=False)
@@ -411,6 +429,7 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
     y_chunks = []
     rep_chunks = []
     wrist_chunks = []
+    subject_chunks = []
 
     for subject_name, exercise, mat_path in recordings:
         ex_map = {int(k): int(v) for k, v in class_mapping_cfg.get(exercise, {}).items()}
@@ -465,12 +484,15 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
         y_chunks.append(y_mapped)
         rep_chunks.append(win_reps)
         wrist_chunks.append(is_wrist)
+        subject_id = int(subject_name.split("s")[-1])
+        subject_chunks.append(np.full(len(feats), subject_id, dtype=np.int16))
         print(f"  {subject_name} {exercise}: {len(feats)} windows")
 
     X_all = np.concatenate(feat_chunks, axis=0)
     y_all = np.concatenate(y_chunks, axis=0)
     reps_all = np.concatenate(rep_chunks, axis=0)
     wrist_all = np.concatenate(wrist_chunks, axis=0)
+    subject_all = np.concatenate(subject_chunks, axis=0)
 
     train_mask = np.isin(reps_all, train_reps)
     val_mask = np.isin(reps_all, val_reps)
@@ -478,6 +500,7 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
 
     X_train_raw, y_train_raw = X_all[train_mask], y_all[train_mask]
     wrist_train = wrist_all[train_mask]
+    subject_train_raw = subject_all[train_mask]
     X_val, y_val = X_all[val_mask], y_all[val_mask]
     X_test, y_test = X_all[test_mask], y_all[test_mask]
 
@@ -506,10 +529,13 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
         windows_splits = (
             Xw_all[train_mask][selected_train_indices],
             y_train,
+            subject_all[train_mask][selected_train_indices],
             Xw_all[val_mask],
             y_val,
+            subject_all[val_mask],
             Xw_all[test_mask],
             y_test,
+            subject_all[test_mask],
         )
 
     return save_processed_data(
@@ -524,6 +550,12 @@ def run_preprocessing(config_path: str | Path = DEFAULT_CONFIG_PATH) -> Path:
         distributions=distributions,
         balance_stats=balance_stats,
         n_recordings=len(recordings),
+        loso_train=(X_train_raw, y_train_raw, subject_train_raw),
+        subject_splits=(
+            subject_all[train_mask][selected_train_indices],
+            subject_all[val_mask],
+            subject_all[test_mask],
+        ),
         windows_splits=windows_splits,
     )
 
