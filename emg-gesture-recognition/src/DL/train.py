@@ -71,7 +71,8 @@ class EarlyStopping:
 @torch.no_grad()
 def evaluate(model: nn.Module, loader, criterion: nn.Module, device: torch.device,
              tune_alpha: bool = True, fixed_alpha: float = 1.0,
-             alpha_min: float = 1.0, alpha_max: float = 20.0):
+             alpha_min: float = 1.0, alpha_max: float = 20.0,
+             exclude_rest_from_f1: bool = False):
     model.eval()
     total_loss = 0.0
     all_probs = []
@@ -92,9 +93,11 @@ def evaluate(model: nn.Module, loader, criterion: nn.Module, device: torch.devic
     avg_loss = total_loss / len(loader.dataset)
     probs = np.concatenate(all_probs, axis=0)
     y_true = np.concatenate(all_labels, axis=0)
+    metric_labels = np.arange(1, probs.shape[1]) if exclude_rest_from_f1 else None
 
     raw_preds = np.argmax(probs, axis=1)
-    raw_f1 = f1_score(y_true, raw_preds, average="macro")
+    raw_f1 = f1_score(y_true, raw_preds, labels=metric_labels, average="macro")
+    raw_rest_f1 = f1_score(y_true == 0, raw_preds == 0, zero_division=0)
 
     if tune_alpha:
         best_alpha = 1.0
@@ -104,7 +107,7 @@ def evaluate(model: nn.Module, loader, criterion: nn.Module, device: torch.devic
             adj_probs = probs.copy()
             adj_probs[:, 0] *= alpha
             preds = np.argmax(adj_probs, axis=1)
-            score = f1_score(y_true, preds, average="macro")
+            score = f1_score(y_true, preds, labels=metric_labels, average="macro")
             if score > best_f1:
                 best_f1 = score
                 best_alpha = float(alpha)
@@ -114,12 +117,14 @@ def evaluate(model: nn.Module, loader, criterion: nn.Module, device: torch.devic
         adj_probs = probs.copy()
         adj_probs[:, 0] *= fixed_alpha
         best_preds = np.argmax(adj_probs, axis=1)
-        best_f1 = f1_score(y_true, best_preds, average="macro")
+        best_f1 = f1_score(y_true, best_preds, labels=metric_labels, average="macro")
 
     return {
         "loss": avg_loss,
         "raw_f1": raw_f1,
         "cal_f1": best_f1,
+        "raw_rest_f1": raw_rest_f1,
+        "cal_rest_f1": f1_score(y_true == 0, best_preds == 0, zero_division=0),
         "acc": accuracy_score(y_true, best_preds),
         "alpha": best_alpha,
     }
@@ -138,11 +143,28 @@ if __name__ == "__main__":
         default=None,
         help="Override data.data_dir from the config.",
     )
+    parser.add_argument(
+        "--loso-subject",
+        type=int,
+        default=None,
+        help="Train one leave-subject-out fold, holding out this subject ID.",
+    )
+    parser.add_argument("--num-workers", type=int, default=None)
+    parser.add_argument("--epochs", type=int, default=None)
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     if args.data_dir is not None:
         cfg["data"]["data_dir"] = args.data_dir
+    if args.num_workers is not None:
+        cfg["data"]["num_workers"] = args.num_workers
+    if args.epochs is not None:
+        cfg["training"]["epochs"] = args.epochs
+        cfg["training"]["warmup_epochs"] = min(
+            int(cfg["training"].get("warmup_epochs", 0)), max(0, args.epochs - 1)
+        )
+    if args.loso_subject is not None:
+        cfg["experiment_name"] = f"{cfg['experiment_name']}_loso"
     train_cfg = cfg["training"]
     set_seed(train_cfg.get("seed", 42))
 
@@ -152,7 +174,13 @@ if __name__ == "__main__":
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Using device: {device}")
 
-    run_dir = Path(cfg.get("run_dir", "runs")) / cfg["experiment_name"]
+    run_dir_suffix = (
+        f"_subject_{args.loso_subject:02d}"
+        + (f"_epochs_{args.epochs}" if args.epochs is not None else "")
+        if args.loso_subject is not None
+        else ""
+    )
+    run_dir = Path(cfg.get("run_dir", "runs")) / f"{cfg['experiment_name']}{run_dir_suffix}"
     run_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(args.config, run_dir / "config_used.yaml")
 
@@ -160,7 +188,9 @@ if __name__ == "__main__":
     total_params = sum(p.numel() for p in model.parameters())
     print(f"Loaded {cfg['model']['arch']} | Parameters: {total_params:,}")
 
-    train_loader, val_loader, test_loader = build_dataloaders(cfg)
+    train_loader, val_loader, test_loader = build_dataloaders(
+        cfg, held_out_subject=args.loso_subject
+    )
 
     criterion = nn.CrossEntropyLoss(label_smoothing=train_cfg.get("label_smoothing", 0.05))
     optimizer = optim.AdamW(
@@ -199,8 +229,31 @@ if __name__ == "__main__":
 
     tune_prior = cfg.get("inference", {}).get("tune_rest_prior", True)
 
-    with mlflow.start_run(run_name=cfg["experiment_name"]):
-        mlflow.set_tags({"stage": "deep_learning", "model_arch": cfg["model"]["arch"]})
+    mlflow_run_name = (
+        f"{cfg['experiment_name']}_subject_{args.loso_subject:02d}"
+        + (f"_epochs_{args.epochs}" if args.epochs is not None else "")
+        if args.loso_subject is not None
+        else cfg["experiment_name"]
+    )
+    with mlflow.start_run(run_name=mlflow_run_name):
+        mlflow.set_tags(
+            {
+                "stage": "deep_learning",
+                "model_arch": cfg["model"]["arch"],
+                "split_method": "leave_one_subject_out" if args.loso_subject is not None else "fixed_repetition_split",
+                "f1_metric": "gesture_macro_f1_without_rest" if args.loso_subject is not None else "macro_f1_all_classes",
+                **(
+                    {"held_out_subject": str(args.loso_subject)}
+                    if args.loso_subject is not None
+                    else {}
+                ),
+                **(
+                    {"fold_training_budget": "epoch_capped_smoke_run"}
+                    if args.loso_subject is not None and args.epochs is not None
+                    else {}
+                ),
+            }
+        )
         mlflow.log_params(flatten_dict(cfg))
         mlflow.log_params({"device": str(device), "model_parameters": total_params})
         mlflow.log_artifact(str(Path(args.config)), artifact_path="configs")
@@ -234,6 +287,7 @@ if __name__ == "__main__":
                 tune_alpha=tune_prior,
                 alpha_min=float(inference_cfg.get("alpha_min", 1.0)),
                 alpha_max=float(inference_cfg.get("alpha_max", 20.0)),
+                exclude_rest_from_f1=args.loso_subject is not None,
             )
             saved = early_stopping(val_metrics["cal_f1"], model, best_alpha=val_metrics["alpha"])
 
@@ -244,6 +298,8 @@ if __name__ == "__main__":
                     "val_loss": float(val_metrics["loss"]),
                     "val_raw_f1_macro": float(val_metrics["raw_f1"]),
                     "val_calibrated_f1_macro": float(val_metrics["cal_f1"]),
+                    "val_rest_f1_raw": float(val_metrics["raw_rest_f1"]),
+                    "val_rest_f1_calibrated": float(val_metrics["cal_rest_f1"]),
                     "val_rest_alpha": float(val_metrics["alpha"]),
                     "learning_rate": float(current_lr),
                 },
@@ -266,12 +322,22 @@ if __name__ == "__main__":
             raise RuntimeError("Training ended without saving a best checkpoint.")
         ckpt = torch.load(best_ckpt_path, map_location=device, weights_only=True)
         model.load_state_dict(ckpt["model_state_dict"])
-        test_metrics = evaluate(model, test_loader, criterion, device, tune_alpha=False, fixed_alpha=ckpt["best_alpha"])
+        test_metrics = evaluate(
+            model,
+            test_loader,
+            criterion,
+            device,
+            tune_alpha=False,
+            fixed_alpha=ckpt["best_alpha"],
+            exclude_rest_from_f1=args.loso_subject is not None,
+        )
         mlflow.log_metrics(
             {
                 "test_accuracy": float(test_metrics["acc"]),
                 "test_raw_f1_macro": float(test_metrics["raw_f1"]),
                 "test_calibrated_f1_macro": float(test_metrics["cal_f1"]),
+                "test_rest_f1_raw": float(test_metrics["raw_rest_f1"]),
+                "test_rest_f1_calibrated": float(test_metrics["cal_rest_f1"]),
                 "best_val_calibrated_f1_macro": float(ckpt["best_val_f1"]),
                 "best_rest_alpha": float(ckpt["best_alpha"]),
             }
@@ -279,5 +345,10 @@ if __name__ == "__main__":
         mlflow.log_artifact(str(best_ckpt_path), artifact_path="checkpoints")
         print("\n=== FINAL TEST RESULTS (Rep 6) ===")
         print(f"Test Accuracy:  {test_metrics['acc']:.4f}")
-        print(f"Test Raw F1:    {test_metrics['raw_f1']:.4f}")
-        print(f"Test Cal F1:    {test_metrics['cal_f1']:.4f} (using Val alpha={ckpt['best_alpha']:.2f})")
+        f1_label = "Gesture macro F1 (Rest excluded)" if args.loso_subject is not None else "Macro F1"
+        print(f"Test Raw {f1_label}: {test_metrics['raw_f1']:.4f}")
+        print(f"Test Cal {f1_label}: {test_metrics['cal_f1']:.4f} (using Val alpha={ckpt['best_alpha']:.2f})")
+        print(
+            f"Test Rest F1:   {test_metrics['raw_rest_f1']:.4f} -> "
+            f"{test_metrics['cal_rest_f1']:.4f}"
+        )
