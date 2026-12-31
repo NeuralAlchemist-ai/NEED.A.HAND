@@ -1,12 +1,14 @@
 # EMG Gesture Recognition
 
-Surface EMG gesture classification for prosthetic-hand control using the NinaPro DB2 recordings available in this repository. This checkout contains 20 subjects and E1/E2 recordings (40 `.mat` files); DB2 as a full dataset contains 40 subjects.
+Surface EMG gesture classification using the NinaPro DB2 dataset. This project contains preprocessing pipelines, feature-based machine-learning baselines, PyTorch models, and MLflow tracking.
 
-## Target classes
+The checked-out dataset contains **20 subjects** with E1 and E2 recordings (40 recordings total). NinaPro DB2 itself includes 40 subjects; this repository’s results use the 20 subjects currently available here.
 
-The current task maps selected NinaPro stimulus IDs into eight project classes. The IDs are exercise-specific, so the same target class can combine recordings from E1 and E2.
+## Task and labels
 
-| Target ID | Class | NinaPro source |
+Selected NinaPro stimulus IDs are mapped into eight project classes. Source IDs are exercise-specific, so E1 and E2 stimuli can map to the same target class.
+
+| Target ID | Target class | NinaPro source |
 |---:|---|---|
 | 0 | Rest | E1/E2: 0 |
 | 1 | Hand Open | E1: 5 |
@@ -17,98 +19,163 @@ The current task maps selected NinaPro stimulus IDs into eight project classes. 
 | 6 | Wrist Flexion | E1: 13 |
 | 7 | Wrist Extension | E1: 14 |
 
-The mapping is configured in [`src/configs/data.yaml`](src/configs/data.yaml). Other NinaPro movements, including E2 stimulus 20, are currently excluded.
+The mapping is defined in [`src/configs/data.yaml`](src/configs/data.yaml). Other NinaPro movements are excluded from this eight-class task.
 
 ## Repository layout
 
 ```text
 data/
-├── raw/DB2_s1..DB2_s20/              # NinaPro .mat recordings in this checkout
-├── processed/DB2_all_8class/         # 30-feature NumPy splits and metadata
-└── windows/                          # Six-channel signal window NumPy splits
+├── raw/DB2_s1..DB2_s20/              # NinaPro .mat recordings
+├── processed/DB2_all_8class/         # 30-feature splits, labels, subject IDs
+└── windows/                          # Six-channel signal windows, labels, subject IDs
 src/
 ├── configs/
-│   ├── data.yaml                     # Dataset, class mapping and preprocessing
-│   ├── baseline/                     # Random Forest, XGBoost, LightGBM, CatBoost, LDA
-│   ├── tuned/                        # XGBoost/CatBoost Optuna spaces and best configs
-│   └── deep_learning/                # MLP, CNN-GRU and DWT-ResNet configurations
-├── DL/                               # PyTorch training, data loading and model definitions
-├── ML/                               # Scikit-learn/boosting baselines and tuning
-└── preprocess_pipiline.py            # Shared filtering, windowing and feature extraction
-mlflow.db                             # Root MLflow tracking database
-mlartifacts/                          # MLflow artifacts
+│   ├── data.yaml                     # Dataset and preprocessing settings
+│   ├── baseline/                     # Random Forest, XGBoost, LDA, LightGBM, CatBoost
+│   ├── tuned/                        # XGBoost/CatBoost search spaces and configs
+│   └── deep_learning/                # MLP, CNN-GRU and DWT-ResNet configs
+├── ML/                               # Feature-based training, tuning and LOSO
+├── DL/                               # PyTorch models, training and LOSO
+└── preprocess_pipiline.py            # Shared filtering, windowing and features
+../mlflow.db                          # Combined MLflow tracking database
+../mlartifacts/                       # Local MLflow artifacts
 ```
 
-## Preprocessing and current split
+## Preprocessing
 
-Run [`src/preprocess_pipiline.py`](src/preprocess_pipiline.py) from this project directory. It reads all 40 available E1/E2 recordings and performs these steps:
+Run the pipeline from this project directory:
 
-1. Selects six of the 12 EMG channels: `[0, 1, 3, 4, 5, 7]`.
-2. Applies an order-4 Butterworth bandpass from 20 to 450 Hz before normalization.
-3. Z-score normalizes each recording using per-channel statistics from repetitions 0–4 only.
-4. Makes 200 ms windows (400 samples at 2 kHz) every 50 ms (100 samples), requiring a single repetition and a single label throughout each window.
-5. Maps selected source labels to the eight target classes above.
-6. Splits by repetition: 0–4 train, 5 validation, and 6 test. All three splits contain windows from the same subjects. **This is not leave-subject-out evaluation.**
-7. Downsamples only training Rest windows to `rest_multiplier × mean(active-class count)`. The current multiplier is 3.0. Validation and test keep their natural class distributions. Wrist rejection is disabled.
+```bash
+uv run --project .. python -m src.preprocess_pipiline
+```
 
-The latest generated splits contain:
+The pipeline processes the available E1/E2 recordings in this order:
 
-| Split | Windows | Rest windows | Shape of feature `X` |
+1. Selects six EMG channels: `[0, 1, 3, 4, 5, 7]`.
+2. Applies an order-4 Butterworth bandpass from 20–450 Hz before normalization.
+3. Z-score normalizes each recording using per-channel statistics from repetitions 0–4.
+4. Creates 200 ms windows (400 samples at 2 kHz) at a 50 ms stride. Each accepted window contains one repetition and one label.
+5. Maps source labels to the target classes listed above.
+6. Uses repetitions 0–4 for training, 5 for validation, and 6 for testing in the standard split.
+7. Downsamples training Rest windows to 3.0 times the mean active-class count. Validation and test keep their natural distributions. Wrist rejection is disabled.
+
+The standard split has these sizes:
+
+| Split | Windows | Rest windows | Feature shape |
 |---|---:|---:|---|
-| Train, after balancing | 80,170 | 24,051 | `(80170, 30)` |
+| Train, balanced | 80,170 | 24,051 | `(80170, 30)` |
 | Validation | 72,767 | 58,981 | `(72767, 30)` |
 | Test | 73,335 | 59,273 | `(73335, 30)` |
 
-Each feature row contains five time-domain values per channel: MAV, RMS, waveform length (WL), zero crossings (ZC), and slope sign changes (SSC), for 30 values total. The six `.npy` feature and label files are saved under `data/processed/DB2_all_8class/`.
+Each feature row contains MAV, RMS, waveform length (WL), zero crossings (ZC), and slope sign changes (SSC) for each of the six channels. With `save_windows: true`, the pipeline also writes signal windows shaped `(N, 6, 400)` for the sequence models. Subject-ID files align with both feature and window splits and are used by LOSO.
 
-When `save_windows: true`, the pipeline also writes matching normalized signal windows with shape `(N, 6, 400)` under `data/windows/`. These are used by the sequence DL models. The DL data loader applies signal augmentation only to training windows. For MLP, it loads the 30-feature splits and, when `scale_features: true`, standardizes them using training-set statistics.
+## Evaluation protocols
 
-## Training and MLflow
+### Standard repetition split
 
-Install dependencies from the repository root, then run commands from `emg-gesture-recognition/`:
+Train, validation, and test include windows from the same subjects, separated by repetition. This measures performance on held-out repetitions from familiar subjects; it is **not** a cross-subject evaluation.
 
-```bash
-uv sync --project ..
+### Leave-one-subject-out (LOSO)
 
-# Regenerate the current 8-class feature and window splits
-uv run --project .. python -m src.preprocess_pipiline
+Each of the 20 subjects is held out once. A fold trains on repetitions 0–4 from the other 19 subjects, validates on their repetition 5, and tests on the held-out subject’s repetition 6. The reported gesture macro F1 excludes Rest; Rest F1 is reported separately. Rest-prior adjustment is selected using validation data only.
 
-# Train the default non-SVM baseline suite
-uv run --project .. python -m src.ML.baseline.train
+**Normalization caveat:** the existing preprocessing z-scores each recording using that subject’s repetitions 0–4. A held-out subject is excluded from model fitting and tuning, but their unlabeled repetitions 0–4 contribute to normalization calibration. These LOSO results therefore include per-subject unsupervised calibration; they do not represent a strict zero-calibration evaluation.
 
-# Tune XGBoost and CatBoost (25 and 20 Optuna trials respectively)
-uv run --project .. python -m src.ML.tuned.tune_model
+## Results
 
-# Open the root MLflow database
-uv run --project .. mlflow ui --backend-store-uri sqlite:///../mlflow.db
-```
+Results below were read from the combined MLflow database. Scores are rounded to four decimals.
 
-The DL model configs and previous DL runs are present, but the current DL training entry point still needs its imports fixed before these configs can be launched: `train.py` imports classes from `src.DL.models`, while `models/__init__.py` exports none, and `models/MLP.py` does not import `torch` or `torch.nn`. After fixing those imports, train a model with, for example, `uv run --project .. python -m src.DL.train --config src/configs/deep_learning/mlp.yaml`.
+### Standard repetition split
 
-The current ML baseline configs log to `emg-gesture-recognition-8class-baseline`; tuning configs use `emg-gesture-recognition-8class-tuned`. DL runs are in separate architecture-specific experiments. The DL database’s three runs were merged into the root `mlflow.db`; their params, tags, and metric histories were preserved. Their original artifact paths were on Kaggle and were not available to copy locally.
+Macro F1 here includes all eight classes. Adjusted scores apply a Rest probability multiplier selected on validation data.
 
-The baseline models optimize their own training objectives. Optuna selects XGBoost/CatBoost settings using validation macro F1. For probabilistic ML models, the tracking code also searches a Rest probability multiplier on validation data and reports adjusted scores. DL training uses cross-entropy for gradient updates, while checkpoint selection and early stopping use validation calibrated macro F1.
-
-## Recorded test results
-
-These are the current recorded results in MLflow for the repetition-based split described above. `Raw F1` uses model predictions directly; `Adjusted F1` applies the Rest prior multiplier selected on validation.
-
-| Model | Test accuracy, raw | Test macro F1, raw | Test macro F1, adjusted |
+| Model | Test accuracy | Raw macro F1 | Rest-adjusted macro F1 |
 |---|---:|---:|---:|
 | Random Forest | 0.7991 | 0.5850 | **0.6471** |
-| XGBoost baseline | 0.8283 | 0.5802 | 0.6098 |
+| XGBoost | 0.8283 | 0.5802 | 0.6098 |
 | LDA | 0.7644 | 0.3929 | 0.4022 |
 | LightGBM | 0.8285 | 0.5940 | 0.6274 |
-| CatBoost baseline | 0.8291 | 0.5659 | 0.5926 |
+| CatBoost | 0.8291 | 0.5659 | 0.5926 |
 | XGBoost tuned | 0.8386 | 0.6075 | 0.6385 |
 | CatBoost tuned | 0.8363 | 0.6133 | **0.6496** |
 
-The merged DL runs report these test macro F1 values:
+The standard-split DL runs report macro F1 across all eight classes:
 
-| Model | Raw | Rest-adjusted |
-|---|---:|---:|
-| CNN-GRU | 0.5241 | 0.5707 |
-| DWT-ResNet | 0.5877 | 0.6238 |
-| MLP | 0.5880 | 0.6492 |
+| Model | Test accuracy | Raw macro F1 | Rest-adjusted macro F1 |
+|---|---:|---:|---:|
+| CNN-GRU | 0.8701 | 0.5241 | 0.5707 |
+| DWT-ResNet | 0.8802 | 0.5877 | 0.6238 |
+| MLP | **0.8902** | 0.5880 | **0.6492** |
 
-These scores do not measure performance on unseen subjects. Use a subject-held-out or leave-one-subject-out split to estimate cross-subject generalization.
+### LOSO: feature-based ML
+
+The table gives the mean of the per-subject scores across all 20 folds. Gesture macro F1 excludes Rest.
+
+| Model | Gesture F1, raw | Gesture F1, adjusted | Rest F1, raw | Rest F1, adjusted |
+|---|---:|---:|---:|---:|
+| Random Forest | 0.2887 | 0.2988 | 0.8226 | 0.9311 |
+| XGBoost baseline | 0.2913 | 0.3078 | 0.8491 | 0.9247 |
+| LDA | 0.3002 | 0.3009 | 0.8162 | 0.8917 |
+| LightGBM | 0.2803 | 0.2969 | 0.8594 | 0.9276 |
+| CatBoost baseline | 0.3088 | 0.3150 | 0.8390 | 0.9119 |
+| XGBoost tuned | 0.3084 | 0.3185 | 0.8595 | 0.9306 |
+| CatBoost tuned | **0.3241** | **0.3316** | **0.8699** | 0.9227 |
+
+The LOSO tuning runs used two Optuna trials per fold, with tree count capped at 200 and depth at 6. The tuning objective was validation gesture macro F1 excluding Rest.
+
+### LOSO: DL window models
+
+These are means and standard deviations across 20 held-out subjects. Gesture macro F1 excludes Rest; Rest F1 is shown separately.
+
+| Model | Gesture F1, raw | Gesture F1, adjusted | Rest F1, raw | Rest F1, adjusted |
+|---|---:|---:|---:|---:|
+| CNN-GRU | 0.2987 ± 0.0929 | 0.3231 ± 0.1102 | 0.7958 ± 0.2020 | 0.9108 ± 0.0817 |
+| DWT-ResNet | 0.3232 ± 0.1036 | **0.3459 ± 0.1234** | 0.8600 ± 0.1485 | **0.9224 ± 0.0581** |
+
+## Training
+
+Run commands from `emg-gesture-recognition/`. Install the project dependencies from the parent directory:
+
+```bash
+uv sync --project ..
+```
+
+Train the default standard-split ML baselines and tune the configured XGBoost/CatBoost models:
+
+```bash
+uv run --project .. python -m src.ML.baseline.train
+uv run --project .. python -m src.ML.tuned.tune_model
+```
+
+Run the feature-based ML LOSO baseline and tuning suite:
+
+```bash
+uv run --project .. python -m src.ML.loso --n-trials 2
+```
+
+Train a standard-split DL model or run all LOSO folds for a selected DL config:
+
+```bash
+uv run --project .. python -m src.DL.train \
+  --config src/configs/deep_learning/emg_cnn_gru.yaml
+
+uv run --project .. python -m src.DL.loso \
+  --config src/configs/deep_learning/emg_cnn_gru.yaml \
+  --data-dir data/windows
+```
+
+The LOSO launcher discovers subject IDs from `subject_test.npy` and trains one model per held-out subject. `--subjects 1 2` runs selected folds only; it is useful for a smoke run but does not produce a complete LOSO result. `--num-workers` and `--epochs` can override the corresponding training settings.
+
+For MLP, use `src/configs/deep_learning/mlp.yaml` and the feature directory (`data/processed/DB2_all_8class`) instead of `data/windows`.
+
+## MLflow
+
+The canonical tracking database is `../mlflow.db` when commands run from this directory. It contains the existing feature ML/DL runs and 40 imported DL LOSO runs: 20 CNN-GRU and 20 DWT-ResNet. Three runs from the separate `src/DL/mlflow.db` were identical to runs already in the canonical database and were deduplicated. The empty project-level database was skipped.
+
+The downloaded LOSO SQLite database did not include its Kaggle artifact directories. Its metrics, parameters, tags, and metric histories are in the merged database; model checkpoints and CSV artifacts from those runs are not available locally.
+
+Open the tracking UI with:
+
+```bash
+uv run --project .. mlflow ui --backend-store-uri sqlite:///../mlflow.db
+```
